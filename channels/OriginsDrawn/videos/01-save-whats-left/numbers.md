@@ -46,3 +46,9 @@ This is the video's "lore". Every number in the script comes from this calculati
 | 55 | Denver | Gap has doubled to $401,615 |
 | 56 | Denver | Lily (21) calls about her own HR form. She signs it |
 | 65 | Denver | Retirement party. Gap: $807,110 |
+
+## Recording
+
+- Narrator: Chris (ElevenLabs), model `eleven_v4`, one take, 3,894 credits.
+- Length: 7:51 (470.96 s). The finished video has to reach at least 8:00 for mid-roll ads, so title cards and pauses need to add at least 9 seconds.
+- The MP3 lives in the ElevenLabs flow `DXsifgGLNKlN6UsdETOq` and in the account's text-to-speech history. MP3 files are not committed (`.gitignore`).
