@@ -1,0 +1,20 @@
+{
+  "name": "originsdrawn-studio",
+  "private": true,
+  "version": "0.1.0",
+  "description": "OriginsDrawn: characters and edits drawn in code with Remotion",
+  "scripts": {
+    "studio": "remotion studio src/index.ts",
+    "tests": "node render-tests.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.550",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "remotion": "^4.0.550"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "typescript": "^7.1.2"
+  }
+}
