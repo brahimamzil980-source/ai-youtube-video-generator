@@ -39,7 +39,7 @@ type Build = {
 	lines: boolean; // tired lines under the eyes
 };
 
-const BROWN: Hair = {fill: '#5A3A22', strand: '#24160E', lift: 0, scale: 1};
+const BROWN: Hair = {fill: '#62402A', strand: '#1F1F24', lift: 0, scale: 1};
 const BUILDS: Record<DrewAge, Build> = {
 	0: {R: 52, headY: -116, headX: 0, shoulderY: -68, hemY: -20, topW: 60, hemW: 70, legX: 12, armLen: 36, armW: 12, hair: 'tuft', glasses: false, sitting: true, lines: false},
 	7: {R: 40, headY: -186, headX: 0, shoulderY: -148, hemY: -86, topW: 52, hemW: 56, legX: 8, armLen: 58, armW: 11, hair: BROWN, glasses: false, sitting: false, lines: false},
@@ -172,27 +172,45 @@ export const Drew: React.FC<{
 		);
 	};
 
-	const hairPath = (s: number, lift: number) => {
-		// points in units of R around the head centre; y up is negative
-		const pts: [number, number][] = [
-			[-0.97, -0.18], [-0.86, -0.5], [-0.74, -0.24], [-0.6, -0.56], [-0.46, -0.32], [-0.3, -0.62],
-			[-0.12, -0.46], [0.08, -0.7], [0.28, -0.56], [0.48, -0.74], [0.7, -0.6], [0.98, -0.36],
-			[1.06, -0.5], [0.98, -0.68], [1.04, -0.82], [0.74, -0.9], [0.6, -1.06], [0.34, -0.98],
-			[0.12, -1.1], [-0.12, -0.98], [-0.4, -1.06], [-0.58, -0.92], [-0.86, -0.88], [-0.94, -0.7],
-			[-1.08, -0.6], [-1.0, -0.44],
-		];
-		const P = pts.map(([px, py], i) => {
-			// the fringe (first 12 points) moves up when the hairline recedes
-			const yy = i < 12 ? py - lift : py;
-			return [hx + px * R * s, hy + yy * R * s + (1 - s) * R * -0.1] as const;
-		});
-		let d = `M ${P[0][0]},${P[0][1]}`;
-		for (let i = 1; i < P.length; i++) {
-			const [x0, y0] = P[i - 1];
-			const [x1, y1] = P[i];
-			d += ` Q ${(x0 + x1) / 2 + (y1 - y0) * 0.12},${(y0 + y1) / 2 - (x1 - x0) * 0.12} ${x1},${y1}`;
-		}
-		return d + ' Z';
+	// Drew's hair, as on the channel: loose tapered brush strands, not a solid cap.
+	// A few sweep right across the top, a few hang down the left side and flare
+	// past the outline, a few stick up. Units of R around the head centre, y up is negative.
+	// [rootX, rootY, ctrlX, ctrlY, tipX, tipY, width, kind] kind: 0 brown, 1 dark, 2 outer (gray at 45)
+	const STRANDS: [number, number, number, number, number, number, number, 0 | 1 | 2][] = [
+		// thin dark strands first: sweeping right, flaring left, sticking up
+		[-0.1, -1.02, 0.45, -1.3, 1.1, -0.72, 0.09, 1],
+		[0.15, -1.0, 0.65, -1.16, 0.98, -0.5, 0.08, 2],
+		[-0.5, -0.96, -1.3, -0.95, -1.45, -0.25, 0.09, 2],
+		[-0.6, -0.9, -1.25, -0.6, -1.25, 0.15, 0.08, 2],
+		[-0.25, -1.04, -1.0, -1.35, -1.38, -0.7, 0.09, 1],
+		[0.0, -1.02, 0.1, -1.34, 0.4, -1.36, 0.07, 1],
+		[0.38, -0.98, 0.62, -1.22, 0.9, -1.12, 0.07, 1],
+		// brown locks on top: one arching right, one hanging over the left of the face
+		[-0.2, -0.98, 0.3, -1.08, 0.74, -0.8, 0.13, 0],
+		[-0.45, -0.96, -1.0, -0.95, -1.12, -0.35, 0.13, 0],
+		[-0.35, -1.0, 0.2, -1.42, 1.02, -0.9, 0.2, 0],
+		[-0.15, -1.04, -0.7, -1.1, -0.86, -0.28, 0.24, 0],
+	];
+
+	// scale around the crown so a smaller head of hair still sits on top of the head;
+	// lift raises the lower ends more than the roots (a receding hairline)
+	const hairPt = (u: number, v: number, s: number, lift: number): [number, number] => {
+		const raised = v - lift * Math.min(1, Math.max(0, (v + 1) / 0.5));
+		return [hx + u * s * R, hy + (-1 + (raised + 1) * s) * R];
+	};
+
+	const strandPath = (st: (typeof STRANDS)[number], s: number, lift: number) => {
+		const [x1, y1, cx, cy, x2, y2, w] = st;
+		const [ax, ay] = hairPt(x1, y1, s, lift);
+		const [qx, qy] = hairPt(cx, cy, s, lift);
+		const [tx, ty] = hairPt(x2, y2, s, lift);
+		const len = Math.hypot(tx - ax, ty - ay) || 1;
+		const nx = (-(ty - ay) / len) * w * R * 0.5;
+		const ny = ((tx - ax) / len) * w * R * 0.5;
+		return {
+			outline: `M ${ax + nx * 0.7},${ay + ny * 0.7} Q ${qx + nx * 1.4},${qy + ny * 1.4} ${tx},${ty} Q ${qx - nx * 1.4},${qy - ny * 1.4} ${ax - nx * 0.7},${ay - ny * 0.7} Q ${ax - (tx - ax) * 0.05},${ay - (ty - ay) * 0.05} ${ax + nx * 0.7},${ay + ny * 0.7} Z`,
+			spine: `M ${ax},${ay} Q ${qx},${qy} ${tx},${ty}`,
+		};
 	};
 
 	const head = () => {
@@ -256,47 +274,26 @@ export const Drew: React.FC<{
 					/>
 				) : (
 					<g>
-						<path d={hairPath(hair.scale, hair.lift)} fill={hair.fill} {...ink(3)} />
-						{[
-							[0.05, -0.98, -0.56, -0.52],
-							[0.12, -0.96, 0.5, -0.56],
-							[-0.3, -1.0, -0.86, -0.56],
-							[0.42, -0.98, 0.9, -0.52],
-							[-0.05, -0.94, 0.08, -0.5],
-							[-0.2, -0.98, -0.3, -0.48],
-							[0.3, -0.96, 0.3, -0.56],
-							[-0.5, -0.98, -1.16, -0.78],
-							[0.56, -1.0, 1.18, -0.86],
-							[0.0, -1.04, -0.1, -1.24],
-							[0.2, -1.02, 0.36, -1.22],
-						].map(([x1, y1, x2, y2], i) => (
-							<path
-								key={i}
-								d={`M ${hx + x1 * R},${hy + (y1 + hair.lift * 0.4) * R} Q ${hx + ((x1 + x2) / 2) * R + 6},${hy + ((y1 + y2) / 2) * R} ${hx + x2 * R},${hy + (y2 + hair.lift * 0.6) * R}`}
-								fill="none"
-								stroke={hair.strand}
-								strokeWidth={2}
-								strokeLinecap="round"
-							/>
-						))}
-						{[
-							[0.92, -0.86, 1.16, -1.02],
-							[-0.86, -0.9, -1.08, -1.06],
-						].map(([x1, y1, x2, y2], i) => (
-							<path key={`stray${i}`} d={`M ${hx + x1 * R},${hy + y1 * R} Q ${hx + ((x1 + x2) / 2) * R},${hy + ((y1 + y2) / 2) * R - 6} ${hx + x2 * R},${hy + y2 * R}`} fill="none" {...ink(2.2)} />
-						))}
-						{hair.temple
-							? [-1, 1].map((s) => (
-									<path
-										key={s}
-										d={`M ${hx + s * R * 0.9},${hy - R * 0.2} Q ${hx + s * R * 0.86},${hy - R * 0.5} ${hx + s * R * 0.66},${hy - R * 0.7}`}
-										fill="none"
-										stroke={hair.temple}
-										strokeWidth={4}
-										strokeLinecap="round"
-									/>
-								))
-							: null}
+						{STRANDS.map((st, i) => {
+							const {outline, spine} = strandPath(st, hair.scale, hair.lift);
+							const kind = st[7];
+							const fill = kind === 0 ? hair.fill : kind === 2 && hair.temple ? hair.temple : hair.strand;
+							return (
+								<g key={i}>
+									<path d={outline} fill={fill} {...ink(fill === hair.fill ? 2.6 : 1.4)} />
+									{fill === hair.fill ? <path d={spine} fill="none" stroke={hair.strand} strokeWidth={1.4} strokeLinecap="round" opacity={0.5} /> : null}
+								</g>
+							);
+						})}
+						{(() => {
+							// a loose curl at the top left, open like a quick pen loop
+							const [x1, y1] = hairPt(-0.34, -1.06, hair.scale, hair.lift);
+							const [c1x, c1y] = hairPt(-0.5, -1.36, hair.scale, hair.lift);
+							const [x2, y2] = hairPt(-0.86, -1.2, hair.scale, hair.lift);
+							const [c2x, c2y] = hairPt(-1.0, -1.06, hair.scale, hair.lift);
+							const [x3, y3] = hairPt(-0.84, -0.98, hair.scale, hair.lift);
+							return <path d={`M ${x1},${y1} Q ${c1x},${c1y} ${x2},${y2} Q ${c2x},${c2y} ${x3},${y3}`} fill="none" stroke={hair.strand} strokeWidth={3} strokeLinecap="round" />;
+						})()}
 					</g>
 				)}
 				{eyes()}
@@ -320,10 +317,12 @@ export const Drew: React.FC<{
 					</g>
 				) : null}
 				{ticks
-					? [-58, -38, -18, -122, -142, -162].map((a) => {
+					? [-66, -46, -20, -125, -148, -170].map((a) => {
 							const rad = (a * Math.PI) / 180;
-							const r1 = R * 1.18;
-							const r2 = R * 1.42;
+							// outside the hair, as on the channel: further out on the left, where the strands flare
+							const left = a < -90;
+							const r1 = R * (left ? 1.58 : 1.52);
+							const r2 = R * (left ? 1.82 : 1.76);
 							return (
 								<line key={a} x1={hx + Math.cos(rad) * r1} y1={hy + Math.sin(rad) * r1} x2={hx + Math.cos(rad) * r2} y2={hy + Math.sin(rad) * r2} {...ink(3)} />
 							);
