@@ -3,7 +3,7 @@ import {Composition, Still} from 'remotion';
 import {Sheet, TestClip} from './Scenes';
 import {StyleId} from './styles';
 
-const IDS: StyleId[] = ['paper', 'chalk', 'riso'];
+const IDS: StyleId[] = ['paper', 'chalk', 'riso', 'ink'];
 
 export const Root: React.FC = () => (
 	<>
