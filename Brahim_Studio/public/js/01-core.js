@@ -37,6 +37,28 @@ function toast(text) {
   toastTimer = setTimeout(() => ($('toast').style.display = 'none'), 4000);
 }
 
+const emptyRadar = () => ({ id: 'radar', niche: '', mine: null, competitors: [], searches: [], ideas: null, settings: {}, updatedAt: 0 });
+
+// Fills a stored radar record (any age) with the fields the radar page expects.
+function normalizeRadar(r) {
+  const out = r && typeof r === 'object' && !Array.isArray(r) ? r : emptyRadar();
+  out.id = 'radar';
+  out.niche = typeof out.niche === 'string' ? out.niche : '';
+  out.mine = out.mine && typeof out.mine === 'object' && out.mine.channel ? out.mine : null;
+  out.competitors = Array.isArray(out.competitors) ? out.competitors.filter((c) => c && typeof c.query === 'string').slice(0, 8) : [];
+  out.searches = Array.isArray(out.searches) ? out.searches.filter((s) => s && Array.isArray(s.videos)).slice(0, 3) : [];
+  out.ideas = out.ideas && typeof out.ideas === 'object' && Array.isArray(out.ideas.data?.ideas) ? out.ideas : null;
+  if (out.ideas) {
+    out.ideas.refs ??= {};
+    out.ideas.decisions = out.ideas.decisions && typeof out.ideas.decisions === 'object' ? out.ideas.decisions : {};
+    out.ideas.data.patterns = Array.isArray(out.ideas.data.patterns) ? out.ideas.data.patterns : [];
+    out.ideas.data.avoid = Array.isArray(out.ideas.data.avoid) ? out.ideas.data.avoid : [];
+  }
+  out.settings = out.settings && typeof out.settings === 'object' ? out.settings : {};
+  out.updatedAt = Number(out.updatedAt) || 0;
+  return out;
+}
+
 // Upgrades any stored shape (v1 or v2) to the current schema without losing fields.
 function migrate(data) {
   const out = data && typeof data === 'object' ? data : {};
@@ -45,6 +67,9 @@ function migrate(data) {
   out.voiceScripts = Array.isArray(out.voiceScripts) ? out.voiceScripts : [];
   out.audio = Array.isArray(out.audio) ? out.audio : [];
   out.stories = Array.isArray(out.stories) ? out.stories : [];
+  out.productions = Array.isArray(out.productions) ? out.productions.filter((x) => x && x.id && x.brief) : [];
+  for (const prod of out.productions) prod.posts = Array.isArray(prod.posts) ? prod.posts : [];
+  out.radar = normalizeRadar(out.radar);
   for (const p of out.projects) {
     if (MODE_CODES[p.mode]) p.mode = MODE_CODES[p.mode];
     if (!MODE_LABELS[p.mode]) p.mode = 'image';

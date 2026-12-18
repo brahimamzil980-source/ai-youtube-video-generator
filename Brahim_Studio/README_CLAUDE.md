@@ -89,6 +89,76 @@ Also: every prompt built in the scene workbench now ends with "No brand logos, r
 
 **Verified with mocks:** 42 tests (new: ZIP readable by `unzip` with exact bytes and UTF-8 names; story plan validation and fence tolerance). An iPhone-size Playwright run covered: plan 3 scenes → edit a narration → 3 images → 3 videos polled to completion → narration → ZIP with 9 files, checked by `unzip -t`, with the edited narration inside → reload keeps the story. Earlier single-device and two-device sync runs still pass. **Not verified live:** real model output quality for the storyboard prompt, and video, which is still failing live; see PR #5's error details.
 
+## 0f. Channel workflow: Radar → Content Factory → Publishing — 18 December 2026 (Claude, seventh session)
+
+The owner asked for one place that runs the channel: find ideas from my channel and competitors, I approve one idea, the app writes the script, makes the images, voice, captions, thumbnail, titles and the final video, then publishes to my linked accounts. The app now opens on «⚡ مصنع المحتوى». The workflow is also written as a Claude Code skill: `.claude/skills/brahim-channel-workflow/SKILL.md` (repo root).
+
+**1. «📡 رادار القناة» (`public/js/048-radar.js`, server `worker/youtube.js`)**
+- `POST /api/youtube/channel {query, max 5–50}`: a channel URL, `@handle`, `UC…` id or a name. Returns channel stats and recent uploads with views, likes, comments, duration and a Short flag. Cost: 3 quota units, or 103 if the query is a name.
+- `POST /api/youtube/search {q, days 7|30|90|365, duration, order, region?, language?}`: niche search with each video's channel size. Cost: about 102 units.
+- Key: `YOUTUBE_API_KEY`, as a hosting secret or saved in Settings, where the test spends 1 unit. Quota is 10,000 units a day. Public data only: private analytics such as CTR and retention need Google OAuth and are not included.
+- Outliers are computed in the browser: views ÷ the channel median, Shorts compared only with Shorts and long videos with long videos, a ratio only when there are at least 3 samples, plus views per day.
+- The skill `ideas` receives up to 120 videos with references `V1…`. It returns patterns with evidence, exactly 10 new ideas (title, hook, angle, format, why now, `basedOn` refs, score) and a list of things to avoid. Refs are validated, and each card links to the source videos.
+- Each idea can be: **approved and produced now** (opens a production with the brief filled in and runs the full chain after the cost confirmation), **approved for review first**, or rejected. The radar is one synced record (`kind: 'radar'`).
+
+**2. «⚡ مصنع المحتوى» (`public/js/046-factory.js`, `0455-timeline.js`, `047-render.js`, server `worker/skills.js`)**
+
+Skills run through `POST /api/skills/run {provider, skill, brief, context}`. They are the social-media skills distilled into fixed prompts with strict output validation:
+
+| Step | What it does |
+| --- | --- |
+| `angles` | 3 angles and 8 hooks across mechanisms, scored with the hook-writer rubric |
+| `script` | WATCH / Retention Ladder / CHAIN rules: scene 1 is the hook, on-screen text works on mute, loop or next-video ending, voice direction |
+| images | scene images (existing `/api/image`, with the character reference) |
+| videos | optional image→video per scene |
+| voice | narration MP3, using the script's voice direction |
+| captions | word timings from `POST /api/transcribe` (`whisper-1`, mp3/wav ≤17 MB), or estimated for free |
+| `thumbnail` | CLICK framework, 3 concepts. The image is generated without text, then the headline is drawn on canvas |
+| `publish` | per-platform package: YouTube title, description, chapters, tags; Shorts; TikTok; Instagram; Facebook; X; LinkedIn |
+| `review` | AI preflight, plus deterministic checks of platform limits (`productionChecks`) |
+| render | final video in the browser: canvas + MediaRecorder at 1080×1920 or 1920×1080 30 fps, Ken Burns, crossfades, burned captions, narration audio. Bitrate is lowered for long videos to stay under about 85 MB |
+
+- Every step can be redone; steps that depend on it are cleared after a confirmation.
+- Paid media steps ask for a confirmation with counts. Text-only steps don't, as in the rest of the app.
+- ZIP export: script, hooks, images, videos, voice, SRT, thumbnail, per-platform texts, review and final video.
+- Productions sync as `kind: 'production'`. Thumbnails and renders sync as assets; files over 95 MB stay on the device.
+
+**3. Publishing (`public/js/049-publish.js`, server `worker/publish.js`, Blotato REST v2)**
+- Key: `BLOTATO_API_KEY`, as a hosting secret or saved in Settings, where the test lists the accounts.
+- Routes:
+  - `GET /api/publish/accounts`: accounts, with Facebook/LinkedIn pages and Pinterest boards.
+  - `POST /api/publish/upload`: raw MP4/WebM/JPEG/PNG bytes, or `{assetId}` of a synced R2 asset owned by the caller. The server presigns, then PUTs. Limit 90 MB.
+  - `POST /api/publish/post`: requires `confirm: true`.
+  - `GET /api/publish/status?id=`.
+- Every post sets the platform's AI-disclosure flag (`containsSyntheticMedia` / `isAiGenerated`).
+- YouTube privacy defaults to private on the server. In the UI the owner chooses. TikTok has no default privacy (TikTok's rule).
+- One `confirm()` lists every account, its privacy, and warnings: review not ready, codec not H.264.
+- The video is uploaded once and reused for every account. The thumbnail goes to YouTube long-form and is used as the Instagram cover.
+- Statuses are polled every 12 s. The post history keeps the links.
+
+**Verified (mocks only):**
+- 70 tests (`npm test`). New: `channel.test.mjs` (20) and `timeline.test.mjs` (8). They cover:
+  - validation and key non-leakage, including a key echoed back by Blotato;
+  - quota and error mapping;
+  - presigned upload, owner-scoped assets, post target building, status;
+  - sync of the new kinds;
+  - captions, timeline, outliers and the radar signal text.
+- A Playwright run (430×932) through the real Worker and UI, with OpenAI, YouTube and Blotato mocked, covered: radar (my channel, a competitor, a search) → ideas → «موافقة وإنتاج كامل» → all 9 steps → a 17 s 1080×1920 render with audio (checked with ffprobe; frames show the images, on-screen text and timed captions) → 3 accounts → one confirmation → 3 posts with the correct targets → statuses shown.
+- An ESLint `no-undef` pass on the bundled app is clean.
+
+**NOT verified live:**
+- Real model output for the new skills, and image, voice and Whisper output. The OpenAI key in this environment was rejected (401).
+- The YouTube Data API: no key.
+- Blotato: its subscription was expired when checked.
+- iPhone Safari rendering (AudioContext + MediaRecorder H.264).
+
+Headless Chromium recorded **VP9/Opus inside MP4**. The app now stores the codec and warns before publishing to TikTok, Instagram or Facebook when it is not H.264. Safari and Chrome with proprietary codecs record H.264.
+
+**To activate:**
+1. Hosting secrets, or the Settings key cards: `OPENAI_API_KEY` (valid), `YOUTUBE_API_KEY` (Google Cloud → enable YouTube Data API v3 → API key), `BLOTATO_API_KEY` (renew the plan at my.blotato.com, link YouTube, TikTok, Instagram… there, copy the API key).
+2. `npm run build` and deploy `dist/` through the existing Sites workflow.
+3. Run one short production on the iPhone and publish it to YouTube as **private** first.
+
 ## 1. Product intent and user context
 
 - Product name: **Brahim Studio** (temporary working name, not a final branding decision).

@@ -15,8 +15,11 @@ function renderConnection(s) {
   row('صور — OpenAI', mark(s.media.image.configured, s.media.image.model));
   row('صوت MP3/WAV — OpenAI', mark(s.media.tts.configured, s.media.tts.model));
   row('فيديو — OpenAI', mark(s.media.video.configured, s.media.video.model));
+  if (s.media.transcribe) row('توقيت الترجمة — OpenAI', mark(s.media.transcribe.configured, s.media.transcribe.model));
+  if (s.research?.youtube) row('رادار القناة — YouTube', mark(s.research.youtube.configured, 'Data API v3'));
+  if (s.publish) row('النشر — Blotato', mark(s.publish.configured, 'YouTube · TikTok · Instagram · Facebook · X…'));
   const l = s.limits.perWindow;
-  row('حد مؤقت كل ' + s.limits.windowMinutes + ' دقائق', 'text ' + l.text + ' · image ' + l.image + ' · tts ' + l.tts + ' · video ' + l.video);
+  row('حد مؤقت كل ' + s.limits.windowMinutes + ' دقائق', 'text ' + l.text + ' · image ' + l.image + ' · tts ' + l.tts + ' · video ' + l.video + (l.stt != null ? ' · stt ' + l.stt + ' · yt ' + l.yt + ' · publish ' + l.publish : ''));
 }
 onStatus(renderConnection);
 $('statusrefresh').onclick = refreshStatus;
@@ -52,7 +55,9 @@ function validateBackup(data) {
   const voiceOk = data.voiceScripts == null || (Array.isArray(data.voiceScripts) && data.voiceScripts.every((v) => v && uniqueId(v.id) && isStr(v.title, 500) && isStr(v.text, 50000) && isOptStr(v.language, 10) && isOptStr(String(v.rate ?? ''), 10)));
   const audioOk = data.audio == null || Array.isArray(data.audio);
   const storiesOk = data.stories == null || (Array.isArray(data.stories) && data.stories.length <= 1000 && data.stories.every((st) => st && uniqueId(st.id) && isOptStr(st.title, 500) && Array.isArray(st.sceneIds)));
-  return charsOk && projectsOk && voiceOk && audioOk && storiesOk;
+  const productionsOk = data.productions == null || (Array.isArray(data.productions) && data.productions.length <= 1000 && data.productions.every((x) => x && uniqueId(x.id) && isOptStr(x.title, 500) && x.brief && typeof x.brief === 'object' && isStr(x.brief.idea, 6000) && (x.posts == null || Array.isArray(x.posts))));
+  const radarOk = data.radar == null || (typeof data.radar === 'object' && !Array.isArray(data.radar) && isOptStr(data.radar.niche, 2000) && (data.radar.competitors == null || Array.isArray(data.radar.competitors)));
+  return charsOk && projectsOk && voiceOk && audioOk && storiesOk && productionsOk && radarOk;
 }
 
 $('import').onchange = async (e) => {
@@ -69,9 +74,12 @@ $('import').onchange = async (e) => {
     db = migrate(data);
     if (!save()) { db = previous; return; }
     resetProject();
+    currentProductionId = null;
     render();
     renderScripts();
     renderAudio();
+    if (!$('factory').classList.contains('hidden')) renderFactoryPage();
+    if (!$('radar').classList.contains('hidden')) renderRadar();
     toast('تم الاستيراد');
   } catch {
     toast('تعذر استيراد هذا الملف');

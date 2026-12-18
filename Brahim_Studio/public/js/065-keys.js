@@ -1,7 +1,7 @@
 // API keys entered in Settings. Keys go to the server once and never come back:
 // the page only ever sees their source and last 4 characters.
 
-const KEY_LABELS = { openai: 'OpenAI', anthropic: 'Claude' };
+const KEY_LABELS = { openai: 'OpenAI', anthropic: 'Claude', youtube: 'YouTube Data API', blotato: 'Blotato' };
 let keyStorage = false;
 // Keeps '••••ABCD' left-to-right inside Arabic text.
 const masked = (last4) => '\u2066••••' + last4 + '\u2069';
