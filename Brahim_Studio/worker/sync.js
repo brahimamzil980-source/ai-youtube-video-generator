@@ -4,8 +4,8 @@
 // client's `updatedAt`; each accepted write gets a per-owner increasing `rev`, which is
 // the pull cursor. Records too large for a D1 row are stored as JSON objects in R2.
 
-const SYNC_KINDS = ['character', 'project', 'voiceScript', 'audio', 'story'];
-const ASSET_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'audio/mpeg', 'audio/wav'];
+const SYNC_KINDS = ['character', 'project', 'voiceScript', 'audio', 'story', 'production', 'radar', 'channel', 'music'];
+const ASSET_MIMES = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'audio/mpeg', 'audio/wav'];
 const ASSET_KINDS = ['image', 'video', 'audio'];
 const MAX_RECORD_BYTES = 6_000_000;
 const INLINE_RECORD_BYTES = 800_000;
@@ -49,6 +49,7 @@ const MEDIA_SIGNATURES = {
   'image/png': (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47,
   'image/webp': (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50,
   'video/mp4': (b) => b[4] === 0x66 && b[5] === 0x74 && b[6] === 0x79 && b[7] === 0x70,
+  'video/webm': (b) => b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3,
   'audio/mpeg': (b) => (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0),
   'audio/wav': (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45,
 };

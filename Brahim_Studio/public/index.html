@@ -75,6 +75,49 @@ audio{width:100%;margin-top:12px}
 .storyitem button{flex:0 0 auto;padding:8px 12px}
 .pill{display:inline-block;border:1px solid #35442c;color:#b5f36c;border-radius:20px;padding:2px 9px;font-size:12px;margin-inline-start:6px}
 .pill.wait{border-color:#4a3a2c;color:#f3c36c}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;border:1px solid #3a4553;border-radius:20px;padding:8px 12px;margin:0;font-size:14px;color:#dfe5ea;cursor:pointer}
+.chip input{width:auto;margin:0;accent-color:#b5f36c}
+.chip:has(input:checked){border-color:#b5f36c;color:#c1fa88;background:#1c2616}
+.steps{list-style:none;padding:0;margin:16px 0;display:grid;gap:8px}
+.step{display:grid;grid-template-columns:30px 1fr auto;gap:10px;align-items:center;border:1px solid #2a313a;border-radius:12px;padding:10px 12px;background:#10151b}
+.step .num{width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#262e38;font-size:13px}
+.step.done .num{background:#b5f36c;color:#18200f}
+.step.running .num{background:#f3c36c;color:#201a0f}
+.step.error .num{background:#f39a8c;color:#200f0f}
+.step strong{display:block}
+.step small{display:block;line-height:1.6}
+.step button{padding:8px 12px}
+.hookcard{border:1px solid #303945;border-radius:12px;padding:12px;margin-top:10px;background:#10151b}
+.hookcard.chosen{border-color:#b5f36c;background:#141c12}
+.hookcard p{margin:6px 0}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
+.tabs button{padding:8px 12px}
+.tabs button.active{background:#26321f;color:#c1fa88;border-color:#35442c}
+.copyblock{border:1px solid #303945;border-radius:10px;padding:12px;margin-top:10px;background:#0d1117}
+.copyblock h4{margin:0 0 6px;color:#b4bdc8;font-size:13px}
+.copyblock pre{margin:0;direction:unset;unicode-bidi:plaintext;text-align:start}
+.copyblock .secondary{margin-top:8px;padding:6px 10px}
+.thumbs{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px;margin-top:10px}
+.thumbs img{width:100%;border-radius:8px;display:block;background:#0d1014}
+.finalvideo video{width:100%;max-height:560px;background:#000;border-radius:10px;display:block}
+.checks div{display:flex;gap:8px;border-bottom:1px solid #262e38;padding:6px 0;font-size:14px}
+.checks .pass{color:#b5f36c}.checks .warn{color:#f3c36c}.checks .fail{color:#f39a8c}
+.clipvideo{display:block;width:100%;max-width:300px;max-height:540px;margin:10px auto;background:#000;border-radius:10px}
+.vrow{display:grid;grid-template-columns:104px 1fr;gap:10px;align-items:center;border-bottom:1px solid #262e38;padding:8px 0}
+.vrow img{width:104px;height:58px;object-fit:cover;border-radius:6px;background:#0d1014}
+.vrow a{color:#edf1f4;text-decoration:none}
+.ratio{font-weight:bold;color:#b5f36c}
+.ideacard{border:1px solid #303945;background:#151a21;border-radius:14px;padding:16px;margin-top:12px}
+.ideacard.approved{border-color:#b5f36c}
+.ideacard.rejected{opacity:.5}
+.ideacard h3{margin:4px 0 8px}
+.ideacard p{margin:6px 0}
+.acct{border:1px solid #303945;border-radius:12px;padding:12px;margin-top:10px;background:#10151b}
+.acct label{margin:8px 0 4px}
+.acct .chip{margin-bottom:6px}
+.skilllist{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.skilllist span{border:1px solid #303945;border-radius:16px;padding:4px 10px;font-size:12px;color:#b4bdc8}
 @media(max-width:800px){
   aside{position:sticky;top:0;z-index:2;width:100%;padding:12px 12px 8px;border-bottom:1px solid #303945;border-left:0}
   .logo{text-align:center;font-size:20px}
@@ -96,7 +139,9 @@ audio{width:100%;margin-top:12px}
 <aside>
   <div class="logo">bra<span class="dot">h</span>im studio<span class="dot">.</span></div>
   <nav aria-label="الأقسام">
-    <button class="active" data-page="create">✧ استوديو الإبداع</button>
+    <button class="active" data-page="factory">⚡ مصنع المحتوى</button>
+    <button data-page="radar">📡 رادار القناة</button>
+    <button data-page="create">✧ استوديو الإبداع</button>
     <button data-page="story">✎ قصة كاملة</button>
     <button data-page="assistant">✦ مساعد الكتابة</button>
     <button data-page="voice">♫ استوديو الصوت</button>
@@ -109,7 +154,135 @@ audio{width:100%;margin-top:12px}
 <main>
   <header><span>مساحتك لصناعة القصص البصرية</span><span class="badge">PRIVATE WORKSPACE</span></header>
 
-  <section id="create">
+  <section id="factory">
+    <h1>فكرة واحدة. فيديو جاهز للنشر.</h1>
+    <p>وافق على فكرة من «رادار القناة» (أو اكتبها)، والمصنع يدير الباقي: خطاف، سكريبت بسؤال تفاعل في النهاية، صور، تعليق صوتي بنفس الصوت دائمًا، موسيقى ومؤثرات بميكساج احترافي، مونتاج بلقطات وانتقالات، صورة مصغرة، عناوين ووصف، فحص جودة، مقاطع Shorts من الفيديو الطويل، ثم موافقتك، ثم النشر عبر vidIQ.</p>
+    <details id="fchannel" class="card"><summary>⚙️ ملف القناة (يُضبط مرة واحدة)</summary><div id="fchannelbody"></div></details>
+    <div class="layout">
+      <div class="panel">
+        <div class="eyebrow">CONTENT FACTORY / 00</div>
+        <label for="fidea">فكرة الفيديو</label>
+        <textarea id="fidea" dir="auto" maxlength="6000" placeholder="مثال: Why Drew's raise made him poorer: lifestyle creep in 3 small upgrades."></textarea>
+        <div class="row">
+          <div><label for="fbrand">المشروع</label><select id="fbrand"><option>Origins Drawn</option><option>Little Hearts</option><option>مشروع شخصي</option></select></div>
+          <div><label for="fcharacter">الشخصية</label><select id="fcharacter"></select></div>
+        </div>
+        <div class="row">
+          <div><label for="fformat">الشكل</label><select id="fformat"><option value="short">قصير عمودي 9:16</option><option value="long">طويل أفقي 16:9</option></select></div>
+          <div><label for="fseconds">المدة</label><select id="fseconds"></select></div>
+        </div>
+        <div class="row">
+          <div><label for="flang">لغة الفيديو</label><select id="flang"><option value="en">English</option><option value="ar">العربية</option><option value="fr">Français</option></select></div>
+          <div><label for="fgoal">الهدف</label><select id="fgoal"><option value="reach">مشاهدات من جمهور جديد</option><option value="subscribers">مشتركين ومتابعين</option><option value="engagement">تعليقات ومشاركات</option><option value="saves">حفظ وإعادة مشاهدة</option><option value="traffic">نقرات على رابط</option><option value="sales">مبيعات أو تسجيلات</option></select></div>
+        </div>
+        <label>المنصات</label>
+        <div id="fplatforms" class="chips"></div>
+        <label for="faudience">الجمهور (اختياري)</label>
+        <input id="faudience" dir="auto" maxlength="500" placeholder="مثال: young adults 18-30 who just got their first job">
+        <div class="row">
+          <div><label for="fprovider">الكاتب</label><select id="fprovider"><option value="openai">OpenAI</option><option value="anthropic">Claude</option></select></div>
+          <div><label for="fquality">جودة الصور</label><select id="fquality"><option value="low">منخفضة (أرخص)</option><option value="medium" selected>متوسطة</option><option value="high">عالية</option></select></div>
+        </div>
+        <label for="ftranscribe">توقيت الترجمة والمونتاج</label>
+        <select id="ftranscribe"><option value="whisper">دقيق (تفريغ الصوت، تكلفة صغيرة)</option><option value="estimate">تقديري (مجاني)</option></select>
+        <p id="fvoicenote" class="hint"></p>
+        <label class="chip"><input type="checkbox" id="fanimate"> تحريك المشاهد بالفيديو (أغلى بكثير من الصور)</label>
+        <div class="actions">
+          <button id="ffull" class="primary">⚡ إنتاج كامل</button>
+          <button id="fnew" class="secondary">إنتاج جديد</button>
+          <button id="fstop" class="secondary hidden">إيقاف بعد الخطوة الحالية</button>
+        </div>
+        <progress id="fprogress" class="hidden" value="0" max="1"></progress>
+        <p id="fstatus" class="hint" role="status" aria-live="polite"></p>
+        <p class="hint">«إنتاج كامل» يطلب تأكيدًا واحدًا يعرض كل العمليات المدفوعة، ثم ينفذ الخطوات بالترتيب حتى فحص الجودة ويحفظ كل نتيجة فور وصولها. بعدها تشاهد الفيديو وتوافق عليه، ثم تنشره عبر vidIQ.</p>
+        <h3>إنتاجاتك</h3>
+        <div id="flist"></div>
+      </div>
+      <div class="panel">
+        <div id="fempty" class="preview"><div><div class="orb">⚡</div><h2>لا يوجد إنتاج مفتوح</h2><p>اكتب الفكرة واضغط «إنتاج كامل»، أو وافق على فكرة من «رادار القناة».</p></div></div>
+        <div id="fview" class="hidden">
+          <label for="ftitle">عنوان الإنتاج</label>
+          <input id="ftitle" dir="auto" maxlength="200">
+          <p id="fmeta" class="hint"></p>
+          <ol id="fsteps" class="steps"></ol>
+          <div id="fhooks"></div>
+          <div id="fscript"></div>
+          <div id="fthumb"></div>
+          <div id="fpackage"></div>
+          <div id="freview"></div>
+          <div id="fmix"></div>
+          <div id="ffinal"></div>
+          <div id="fqc"></div>
+          <div id="fclips"></div>
+          <div id="fapprove"></div>
+          <div id="fpublish"></div>
+          <div class="actions">
+            <button id="fzip" class="secondary">تحميل الحزمة كاملة (ZIP)</button>
+            <button id="fopenstory" class="secondary">فتح المشاهد للتعديل</button>
+            <button id="fdelete" class="secondary">حذف الإنتاج</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="card">
+      <h3>المهارات المدمجة في المصنع</h3>
+      <p class="hint">كل خطوة مبنية على قواعد مهارات صناعة المحتوى، ومكتوبة داخل الخادم كتعليمات ثابتة للنموذج:</p>
+      <div class="skilllist"><span>hook-writer</span><span>short-form-video-script (WATCH)</span><span>youtube-shorts (Retention Ladder)</span><span>youtube-long-form (CHAIN)</span><span>tiktok-script</span><span>reels-script</span><span>thumbnail-design (CLICK)</span><span>youtube-publishing-and-metadata (INDEX)</span><span>caption-writer</span><span>hashtag-strategy</span><span>social-seo</span><span>cross-platform-repurposing</span><span>ai-voiceover</span><span>captions-and-clipping</span><span>competitor-analysis</span><span>viral-reverse-engineering</span><span>idea-generation</span><span>preflight / platform-specs</span><span>channel-operations</span></div>
+    </div>
+  </section>
+
+  <section id="radar" class="hidden">
+    <h1>رادار القناة: ماذا ينجح الآن؟</h1>
+    <p>اربط قناتك، أضف منافسيك، وابحث في مجالك. الرادار يحسب الفيديوهات «الشاذة» (التي تتجاوز متوسط قناتها بكثير)، والمساعد يقترح أفكارًا مبنية على هذه البيانات. أنت توافق على الفكرة، والمصنع ينتجها.</p>
+    <div class="layout">
+      <div class="panel">
+        <div class="eyebrow">CHANNEL RADAR / 01</div>
+        <p id="rconnection" class="hint" role="status"></p>
+        <label for="rniche">مجال قناتك واتجاهها</label>
+        <textarea id="rniche" dir="auto" maxlength="2000" placeholder="مثال: animated money-psychology stories for young adults, hand-drawn style, character Drew."></textarea>
+        <label for="rmine">قناتي (رابط أو @handle)</label>
+        <div class="row"><input id="rmine" dir="ltr" placeholder="@yourchannel"><button id="rminefetch" class="secondary">تحليل قناتي</button></div>
+        <label for="rcomp">المنافسون (حتى 8)</label>
+        <div class="row"><input id="rcomp" dir="ltr" placeholder="@competitor أو رابط القناة"><button id="rcompadd" class="secondary">إضافة</button></div>
+        <div id="rcomplist"></div>
+        <div class="actions"><button id="rcompfetch" class="secondary">تحديث بيانات المنافسين</button></div>
+        <label for="rq">بحث في المجال (كلمات مفتاحية)</label>
+        <input id="rq" dir="auto" maxlength="150" placeholder="مثال: lifestyle creep, money habits">
+        <div class="row">
+          <div><label for="rdays">الفترة</label><select id="rdays"><option value="7">آخر 7 أيام</option><option value="30" selected>آخر 30 يومًا</option><option value="90">آخر 90 يومًا</option><option value="365">آخر سنة</option></select></div>
+          <div><label for="rduration">النوع</label><select id="rduration"><option value="any">الكل</option><option value="short">قصير (&lt;4 دقائق)</option><option value="medium">4–20 دقيقة</option><option value="long">أطول من 20 دقيقة</option></select></div>
+        </div>
+        <div class="actions"><button id="rsearch" class="secondary">بحث (100 وحدة من الحصة)</button></div>
+        <h3>توليد الأفكار</h3>
+        <div class="row">
+          <div><label for="rbrand">المشروع</label><select id="rbrand"><option>Origins Drawn</option><option>Little Hearts</option><option>مشروع شخصي</option></select></div>
+          <div><label for="rlang">لغة الفيديوهات</label><select id="rlang"><option value="en">English</option><option value="ar">العربية</option><option value="fr">Français</option></select></div>
+        </div>
+        <div class="row">
+          <div><label for="rformat">الشكل المفضل</label><select id="rformat"><option value="short">قصير</option><option value="long">طويل</option></select></div>
+          <div><label for="rprovider">الكاتب</label><select id="rprovider"><option value="openai">OpenAI</option><option value="anthropic">Claude</option></select></div>
+        </div>
+        <div class="actions"><button id="rideas" class="primary">💡 اقترح أفكارًا من البيانات</button></div>
+        <p id="rstatus" class="hint" role="status" aria-live="polite"></p>
+        <p class="hint">الرادار يقرأ البيانات العامة فقط (المشاهدات، الإعجابات، التعليقات، تاريخ النشر) عبر YouTube Data API. إحصائيات قناتك الخاصة (مدة المشاهدة، نسبة النقر CTR) تحتاج ربط YouTube Analytics بتسجيل دخول Google، وهي غير مضمّنة حاليًا. الحصة المجانية 10000 وحدة يوميًا.</p>
+      </div>
+      <div class="panel">
+        <h2>الأفكار المقترحة</h2>
+        <div id="rideasview"><p class="hint">لا توجد أفكار بعد. اجمع البيانات ثم اضغط «اقترح أفكارًا».</p></div>
+        <h3>📈 أداء فيديوهاتي والدروس</h3>
+        <div class="actions"><button id="rperfrefresh" class="secondary">تحديث الأرقام (وحدة واحدة)</button><button id="rlearn" class="secondary">🧠 استخلاص الدروس</button></div>
+        <div id="rperfview"><p class="hint">بعد النشر، الصق روابط يوتيوب في الإنتاج (قسم «روابط النشر»)، أو حلّل قناتك هنا.</p></div>
+        <h2>قناتي</h2>
+        <div id="rmineview"><p class="hint">لم تُربط قناة بعد.</p></div>
+        <h2>الأكثر نجاحًا عند المنافسين</h2>
+        <div id="rcompview"><p class="hint">لا توجد بيانات منافسين بعد.</p></div>
+        <h2>نتائج البحث</h2>
+        <div id="rsearchview"><p class="hint">لا يوجد بحث بعد.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="create" class="hidden">
     <h1>فكرة اليوم. قصتك القادمة.</h1>
     <p>حضّر المشهد، اختر شخصيتك، وولّد الصورة أو الفيديو.</p>
     <div class="layout">
@@ -334,6 +507,15 @@ audio{width:100%;margin-top:12px}
         <input id="key-anthropic-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" placeholder="sk-ant-…">
         <div class="actions"><button id="key-anthropic-save" class="primary">حفظ المفتاح</button><button id="key-anthropic-test" class="secondary">اختبار (مجاني)</button><button id="key-anthropic-delete" class="secondary">حذف</button></div>
       </div>
+      <div class="card keyrow">
+        <h3>YouTube Data API (رادار القناة)</h3>
+        <p id="key-youtube-status" class="hint" role="status">جارٍ التحقق…</p>
+        <label for="key-youtube-input">مفتاح YouTube Data API v3</label>
+        <input id="key-youtube-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" placeholder="AIza…">
+        <div class="actions"><button id="key-youtube-save" class="primary">حفظ المفتاح</button><button id="key-youtube-test" class="secondary">اختبار (وحدة واحدة)</button><button id="key-youtube-delete" class="secondary">حذف</button></div>
+        <p class="hint">من Google Cloud Console: فعّل «YouTube Data API v3» ثم أنشئ API key. يقرأ البيانات العامة فقط، ولا ينشر شيئًا.</p>
+      </div>
+      <div id="keylegacy"></div>
       <p class="hint">«اختبار» يطلب قائمة النماذج من المزوّد، وهو طلب مجاني. ضع حدًا شهريًا للإنفاق في لوحة OpenAI وAnthropic.</p>
       <h2>المزامنة بين الأجهزة</h2>
       <p id="syncstatus" class="hint" role="status" aria-live="polite">جارٍ التحقق…</p>

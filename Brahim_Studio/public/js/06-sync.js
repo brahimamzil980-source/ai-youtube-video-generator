@@ -9,6 +9,12 @@ const SYNC_SOURCES = {
   voiceScript: { list: () => db.voiceScripts, set: (l) => (db.voiceScripts = l), key: (x) => x.id },
   audio: { list: () => db.audio, set: (l) => (db.audio = l), key: (x) => x.assetId },
   story: { list: () => db.stories, set: (l) => (db.stories = l), key: (x) => x.id },
+  production: { list: () => db.productions, set: (l) => (db.productions = l), key: (x) => x.id },
+  // One record; an untouched radar (never saved) is not uploaded.
+  radar: { list: () => (db.radar.updatedAt ? [db.radar] : []), set: (l) => (db.radar = normalizeRadar(l.find((x) => x.id === 'radar'))), key: (x) => x.id },
+  // The channel profile: uploaded once it was edited.
+  channel: { list: () => (db.channel.updatedAt ? [db.channel] : []), set: (l) => (db.channel = normalizeChannel(l.find((x) => x.id === 'channel'))), key: (x) => x.id },
+  music: { list: () => db.music, set: (l) => (db.music = l.map(normalizeTrack).filter(Boolean)), key: (x) => x.id },
 };
 
 let syncBusy = false;
@@ -136,14 +142,28 @@ function referencedAssets() {
   const ids = [];
   for (const p of db.projects) for (const o of p.outputs) ids.push({ id: o.assetId, kind: o.kind });
   for (const a of db.audio) ids.push({ id: a.assetId, kind: 'audio' });
+  for (const prod of db.productions) {
+    for (const id of [prod.thumbnail?.baseAssetId, prod.thumbnail?.finalAssetId]) if (id) ids.push({ id, kind: 'image' });
+    if (prod.render?.assetId) ids.push({ id: prod.render.assetId, kind: 'video' });
+    if (prod.mix?.assetId) ids.push({ id: prod.mix.assetId, kind: 'audio' });
+    for (const c of prod.clips || []) if (c.assetId) ids.push({ id: c.assetId, kind: 'video' });
+  }
+  for (const t of db.music) ids.push({ id: t.assetId, kind: 'audio' });
   return ids;
 }
 
+const SYNC_ASSET_MAX = 95_000_000;
+
+// Files too large for the cloud stay on this device; one failed upload does not stop
+// the others (the first error is reported, and the file is retried next time).
 async function uploadAssets() {
   let uploaded = 0;
+  let skipped = 0;
+  let firstError = null;
   for (const { id, kind } of referencedAssets()) {
     const record = await getAsset(id).catch(() => null);
     if (!record || record.uploaded) continue;
+    if (record.blob.size > SYNC_ASSET_MAX) { skipped++; continue; }
     const r = await fetch('/api/assets/' + encodeURIComponent(id), {
       method: 'PUT',
       headers: { 'Content-Type': record.mime, 'X-Brahim-Asset-Kind': kind },
@@ -152,12 +172,16 @@ async function uploadAssets() {
     if (!r.ok) {
       let message = 'تعذر رفع ملف.';
       try { message = (await r.json()).error || message; } catch {}
-      throw Error(message);
+      firstError ??= message;
+      if (r.status === 401 || r.status === 507) break;
+      continue;
     }
     record.uploaded = true;
     await assetTx('readwrite', (store) => store.put(record));
     uploaded++;
   }
+  if (firstError) throw Error(firstError);
+  if (skipped) lastSyncError = skipped + ' ملف أكبر من 95MB بقي في هذا الجهاز فقط.';
   return uploaded;
 }
 
@@ -183,7 +207,12 @@ async function syncNow({ manual = false } = {}) {
     const uploaded = await uploadAssets();
     db.sync.lastSync = Date.now();
     save({ fromSync: true });
-    if (changed) { render(); renderScripts(); renderAudio(); renderStoryPage(); const p = currentProject(); if (p) showProject(p); }
+    if (changed) {
+      render(); renderScripts(); renderAudio(); renderStoryPage();
+      const p = currentProject(); if (p) showProject(p);
+      if (!$('factory').classList.contains('hidden') && !factoryBusy) renderFactoryView();
+      if (!$('radar').classList.contains('hidden') && !radarBusy) renderRadar();
+    }
     if (manual) toast('تمت المزامنة' + (uploaded ? ' (رُفع ' + uploaded + ' ملف)' : ''));
   } catch (e) {
     lastSyncError = e.message || 'تعذرت المزامنة.';

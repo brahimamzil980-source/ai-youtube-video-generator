@@ -75,7 +75,7 @@ async function forgetAsset(id) {
   if (db.sync.enabled) { db.sync.pendingDeletes.push(id); save(); }
 }
 
-const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'video/mp4': 'mp4' };
+const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'audio/mpeg': 'mp3', 'audio/wav': 'wav', 'video/mp4': 'mp4', 'video/webm': 'webm' };
 const extFor = (mime) => EXT[mime] || 'bin';
 
 function base64ToBlob(b64, mime) {

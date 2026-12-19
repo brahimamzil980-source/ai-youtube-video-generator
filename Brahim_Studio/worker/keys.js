@@ -9,6 +9,15 @@
 const KEY_PROVIDERS = {
   openai: { env: 'OPENAI_API_KEY', pattern: /^sk-[A-Za-z0-9_-]{20,300}$/, testUrl: 'https://api.openai.com/v1/models', headers: (k) => ({ authorization: 'Bearer ' + k }) },
   anthropic: { env: 'ANTHROPIC_API_KEY', pattern: /^sk-ant-[A-Za-z0-9_-]{20,300}$/, testUrl: 'https://api.anthropic.com/v1/models', headers: (k) => ({ 'x-api-key': k, 'anthropic-version': '2026-10-21' }) },
+  // YouTube Data API v3 key (public data only). The test reads one public video: 1 quota unit.
+  youtube: { env: 'YOUTUBE_API_KEY', pattern: /^AIza[0-9A-Za-z_-]{30,60}$/, testUrl: 'https://www.googleapis.com/youtube/v3/videos?part=id&id=jNQXAC9IVRw', headers: (k) => ({ 'x-goog-api-key': k }) },
+};
+// Keys of providers the app no longer uses: never read into env, only listed and deletable.
+const LEGACY_KEY_PROVIDERS = ['blotato'];
+const KEY_SHAPE_ERRORS = {
+  openai: 'هذا لا يشبه مفتاح OpenAI (يبدأ بـ sk-).',
+  anthropic: 'هذا لا يشبه مفتاح Anthropic (يبدأ بـ sk-ant-).',
+  youtube: 'هذا لا يشبه مفتاح YouTube Data API (يبدأ بـ AIza).',
 };
 const KEY_SCHEMA = 'CREATE TABLE IF NOT EXISTS provider_keys (owner TEXT NOT NULL, provider TEXT NOT NULL, iv TEXT NOT NULL, data TEXT NOT NULL, last4 TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (owner, provider))';
 const MASTER_OBJECT = 'system/provider-key-master.bin';
@@ -19,10 +28,14 @@ const KEY_TEST_LIMIT = 10;
 // Anything that looks like a key or auth header is removed, and the text is capped.
 function providerDetail(data) {
   const e = data?.error;
-  if (!e || typeof e !== 'object') return null;
-  const tags = [e.code, e.type, e.param].filter((x) => typeof x === 'string' && x).map((x) => x.slice(0, 80));
+  if (!e || typeof e !== 'object') {
+    // Other APIs: `{ message }` / `{ statusCode, message }`.
+    return typeof data?.message === 'string' ? data.message.replace(/[A-Za-z0-9_-]{24,}/g, '[…]').replace(/\s+/g, ' ').trim().slice(0, 300) || null : null;
+  }
+  const reason = Array.isArray(e.errors) ? e.errors[0]?.reason : null; // Google APIs
+  const tags = [e.code, e.type, e.param, reason, e.status].filter((x) => typeof x === 'string' && x).map((x) => x.slice(0, 80));
   const message = typeof e.message === 'string'
-    ? e.message.replace(/\b(sk|rk|pk)-[A-Za-z0-9_*.-]{4,}/g, '[key]').replace(/Bearer\s+\S+/gi, 'Bearer [key]').replace(/\s+/g, ' ').trim().slice(0, 300)
+    ? e.message.replace(/\b(sk|rk|pk)-[A-Za-z0-9_*.-]{4,}/g, '[key]').replace(/\bAIza[0-9A-Za-z_*-]{4,}/g, '[key]').replace(/Bearer\s+\S+/gi, 'Bearer [key]').replace(/\s+/g, ' ').trim().slice(0, 300)
     : '';
   const detail = [tags.join(' / '), message].filter(Boolean).join(' — ');
   return detail || null;
@@ -87,7 +100,7 @@ async function storedKeys(env, user) {
 
 // Returns env with stored keys filled in where no server secret is set.
 async function withStoredKeys(env, user) {
-  if (!keyStorageAvailable(env) || (env.OPENAI_API_KEY && env.ANTHROPIC_API_KEY)) return env;
+  if (!keyStorageAvailable(env) || Object.values(KEY_PROVIDERS).every((cfg) => env[cfg.env])) return env;
   let stored;
   try { stored = await storedKeys(env, user); } catch { return env; }
   const merged = { ...env };
@@ -107,17 +120,26 @@ async function keysSummary(env, user) {
       ? { source: 'server', last4: null, overridesStored: !!s }
       : s ? { source: s.broken ? 'broken' : 'stored', last4: s.last4 } : { source: null, last4: null };
   }
+  out.legacy = LEGACY_KEY_PROVIDERS.filter((p) => stored[p]);
   return out;
 }
 
 async function handleKeys(request, env, url, user, { json, fail, readLimited }) {
   if (!url.pathname.startsWith('/api/keys')) return null;
   if (request.method === 'GET' && url.pathname === '/api/keys') return json(await keysSummary(env, user));
-  const match = /^\/api\/keys\/(openai|anthropic)(\/test)?$/.exec(url.pathname);
+  const match = /^\/api\/keys\/(openai|anthropic|youtube|blotato)(\/test)?$/.exec(url.pathname);
   if (!match) return fail('المسار غير متاح.', 404);
   const provider = match[1];
   const cfg = KEY_PROVIDERS[provider];
   if (request.headers.get('origin') !== url.origin) return fail('مصدر الطلب غير مسموح.', 403);
+  if (!cfg) {
+    // A legacy key can only be deleted.
+    if (match[2] || request.method !== 'DELETE') return fail('هذا المزوّد لم يعد مستعملًا. يمكن حذف مفتاحه فقط.', 410);
+    if (!keyStorageAvailable(env)) return fail('حفظ المفاتيح غير متاح.', 503);
+    await ensureKeySchema(env);
+    await env.DB.prepare('DELETE FROM provider_keys WHERE owner = ? AND provider = ?').bind(await keyOwner(user), provider).run();
+    return json({ deleted: true });
+  }
 
   if (match[2]) {
     if (request.method !== 'POST') return fail('طريقة غير مسموحة.', 405);
@@ -138,6 +160,7 @@ async function handleKeys(request, env, url, user, { json, fail, readLimited }) 
     if (response.ok) return json({ ok: true, message: 'المفتاح صالح والمزوّد يقبله.' });
     let detail = null;
     try { detail = providerDetail(await response.json()); } catch {}
+    if (detail && key.length >= 8) detail = detail.split(key).join('[key]');
     const withDetail = (m) => m + (detail ? ' [تفاصيل المزوّد: ' + detail + ']' : '');
     if (response.status === 401 || response.status === 403) return json({ ok: false, message: withDetail('المزوّد رفض هذا المفتاح (غير صالح أو ملغى).') });
     if (response.status === 429) return json({ ok: false, message: withDetail('المفتاح معروف لكن المزوّد أوقف الطلب (رصيد أو حد استخدام).') });
@@ -157,7 +180,7 @@ async function handleKeys(request, env, url, user, { json, fail, readLimited }) 
   let body;
   try { body = await readLimited(request, 2000); } catch { return fail('طلب غير صالح.', 400); }
   const key = typeof body?.key === 'string' ? body.key.trim() : '';
-  if (!cfg.pattern.test(key)) return fail(provider === 'openai' ? 'هذا لا يشبه مفتاح OpenAI (يبدأ بـ sk-).' : 'هذا لا يشبه مفتاح Anthropic (يبدأ بـ sk-ant-).', 400);
+  if (!cfg.pattern.test(key)) return fail(KEY_SHAPE_ERRORS[provider], 400);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cryptoKey = await encryptionKey(env);
   const data = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(owner + ':' + provider) }, cryptoKey, new TextEncoder().encode(key)));

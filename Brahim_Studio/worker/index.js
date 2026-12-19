@@ -13,6 +13,8 @@
 
 import { handleSync, syncStatus } from './sync.js';
 import { handleKeys, withStoredKeys, providerDetail } from './keys.js';
+import { runSkill } from './skills.js';
+import { youtubeChannel, youtubeSearch, youtubeVideos } from './youtube.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -37,6 +39,7 @@ const DEFAULT_MODELS = {
   image: 'gpt-image-2',
   tts: 'gpt-4o-mini-tts',
   video: 'sora-2',
+  transcribe: 'whisper-1',
 };
 
 const ANTHROPIC_VERSION = '2026-10-21';
@@ -50,6 +53,8 @@ const IMAGE_QUALITIES = ['low', 'medium', 'high'];
 const VIDEO_SIZES = { '9:16': '720x1280', '16:9': '1280x720' };
 const VIDEO_SECONDS = ['4', '8', '12'];
 
+const STT_MAX_BYTES = 17 * 1024 * 1024;
+
 const MAX_REFERENCES = 4;
 const MAX_REFERENCE_BYTES = 4 * 1024 * 1024;
 
@@ -59,7 +64,7 @@ const MEDIA_BODY_LIMIT = 24_000_000;
 // Best-effort, per-instance spending guard. Worker instances do not share
 // memory, so this is NOT a hard budget: set a monthly budget/limit in the
 // provider dashboards as the real ceiling.
-const DEFAULT_RATE_LIMITS = { text: 30, image: 20, tts: 30, video: 10 }; // per 10 minutes
+const DEFAULT_RATE_LIMITS = { text: 30, image: 20, tts: 30, video: 10, stt: 20, yt: 60 }; // per 10 minutes
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 
 const OPENAI = 'https://api.openai.com/v1';
@@ -88,6 +93,7 @@ function models(env) {
     image: env.OPENAI_IMAGE_MODEL || DEFAULT_MODELS.image,
     tts: env.OPENAI_TTS_MODEL || DEFAULT_MODELS.tts,
     video: env.OPENAI_VIDEO_MODEL || DEFAULT_MODELS.video,
+    transcribe: env.OPENAI_TRANSCRIBE_MODEL || DEFAULT_MODELS.transcribe,
   };
 }
 
@@ -101,6 +107,8 @@ function rateLimits(env) {
     image: read('RATE_LIMIT_IMAGE', DEFAULT_RATE_LIMITS.image),
     tts: read('RATE_LIMIT_TTS', DEFAULT_RATE_LIMITS.tts),
     video: read('RATE_LIMIT_VIDEO', DEFAULT_RATE_LIMITS.video),
+    stt: read('RATE_LIMIT_STT', DEFAULT_RATE_LIMITS.stt),
+    yt: read('RATE_LIMIT_YT', DEFAULT_RATE_LIMITS.yt),
   };
 }
 
@@ -116,7 +124,11 @@ function status(env) {
       image: { configured: openai, provider: 'OpenAI', model: m.image, ratios: Object.keys(IMAGE_SIZES), qualities: IMAGE_QUALITIES, maxReferences: MAX_REFERENCES },
       tts: { configured: openai, provider: 'OpenAI', model: m.tts, voices: TTS_VOICES, languages: Object.keys(TTS_LANGUAGES), formats: ['mp3', 'wav'], maxChars: TTS_MAX_CHARS },
       video: { configured: openai, provider: 'OpenAI', model: m.video, ratios: Object.keys(VIDEO_SIZES), seconds: VIDEO_SECONDS },
+      transcribe: { configured: openai, provider: 'OpenAI', model: m.transcribe, maxBytes: STT_MAX_BYTES },
     },
+    research: { youtube: { configured: !!env.YOUTUBE_API_KEY, provider: 'YouTube Data API v3', dailyQuota: 10000 } },
+    // Publishing goes through vidIQ from a Claude conversation (publish kit); the Worker never posts.
+    publish: { provider: 'vidIQ', via: 'claude' },
     sync: syncStatus(env),
     limits: { windowMinutes: RATE_WINDOW_MS / 60000, perWindow: rateLimits(env), scope: 'per-instance best effort' },
   };
@@ -406,6 +418,47 @@ async function generateImage(body, env) {
   return json({ image: b64, mime: 'image/jpeg', model, usedReferences: decoded.length });
 }
 
+// ---------------------------------------------------------------------------
+// Narration transcription with word timestamps (exact caption timing).
+// ---------------------------------------------------------------------------
+
+const AUDIO_SIGNATURES = {
+  'audio/mpeg': (b) => (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0),
+  'audio/wav': (b) => b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x41 && b[10] === 0x56 && b[11] === 0x45,
+};
+
+async function transcribeNarration(body, env) {
+  const { audio, language } = body || {};
+  const match = typeof audio === 'string' ? /^data:(audio\/(?:mpeg|wav));base64,([A-Za-z0-9+/]+={0,2})$/.exec(audio) : null;
+  if (!match || !Object.hasOwn(TTS_LANGUAGES, language)) return fail('أرسل ملف MP3 أو WAV صالحًا ولغة مدعومة.', 400);
+  let binary;
+  try { binary = atob(match[2]); } catch { return fail('ملف الصوت غير صالح.', 400); }
+  if (binary.length < 100 || binary.length > STT_MAX_BYTES) return fail('حجم ملف الصوت غير مدعوم للتفريغ (حتى 17MB).', 400);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  if (!AUDIO_SIGNATURES[match[1]](bytes)) return fail('محتوى ملف الصوت لا يطابق نوعه.', 400);
+  if (!env.OPENAI_API_KEY) return fail('التفريغ الصوتي غير مفعّل. يلزم مفتاح OpenAI.', 503);
+  const model = models(env).transcribe;
+  const form = new FormData();
+  form.append('file', new Blob([bytes], { type: match[1] }), 'narration.' + (match[1] === 'audio/wav' ? 'wav' : 'mp3'));
+  form.append('model', model);
+  form.append('response_format', 'verbose_json');
+  form.append('timestamp_granularities[]', 'word');
+  form.append('language', language);
+  const response = await callProvider(OPENAI + '/audio/transcriptions', { method: 'POST', headers: openaiHeaders(env), body: form }, 180_000);
+  if (!response) return fail(TIMEOUT_MESSAGE, 504);
+  if (!response.ok) return providerFailure(response);
+  let data;
+  try { data = await response.json(); } catch { return fail('وصل رد غير صالح من المزوّد.', 502); }
+  const words = (Array.isArray(data?.words) ? data.words : [])
+    .map((w) => ({ word: typeof w?.word === 'string' ? w.word.trim().slice(0, 100) : '', start: Number(w?.start), end: Number(w?.end) }))
+    .filter((w) => w.word && Number.isFinite(w.start) && Number.isFinite(w.end) && w.end >= w.start && w.start >= 0)
+    .slice(0, 20000);
+  if (!words.length) return fail('لم يرجع التفريغ توقيتات كلمات. ستُقدَّر التوقيتات بدلًا من ذلك.', 502);
+  const duration = Number(data.duration);
+  return json({ words, duration: Number.isFinite(duration) ? duration : words[words.length - 1].end, model });
+}
+
 const VIDEO_ID = /^video_[A-Za-z0-9_-]{4,100}$/;
 
 function videoSummary(data) {
@@ -480,6 +533,11 @@ const POST_ROUTES = {
   '/api/tts': { kind: 'tts', limit: TEXT_BODY_LIMIT, handler: generateSpeech },
   '/api/image': { kind: 'image', limit: MEDIA_BODY_LIMIT, handler: generateImage },
   '/api/video': { kind: 'video', limit: MEDIA_BODY_LIMIT, handler: createVideo },
+  '/api/skills/run': { kind: 'text', limit: TEXT_BODY_LIMIT, handler: (body, env) => runSkill(body, env, { json, fail, callTextModel, extractJson, brands: BRANDS, brandStyle: BRAND_STYLE }) },
+  '/api/transcribe': { kind: 'stt', limit: MEDIA_BODY_LIMIT, handler: transcribeNarration },
+  '/api/youtube/channel': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeChannel(body, env, { json, fail, providerDetail }) },
+  '/api/youtube/search': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeSearch(body, env, { json, fail, providerDetail }) },
+  '/api/youtube/videos': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeVideos(body, env, { json, fail, providerDetail }) },
 };
 
 async function handleApi(request, env, url) {
