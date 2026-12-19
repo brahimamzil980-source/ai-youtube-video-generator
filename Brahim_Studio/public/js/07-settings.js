@@ -17,9 +17,9 @@ function renderConnection(s) {
   row('فيديو — OpenAI', mark(s.media.video.configured, s.media.video.model));
   if (s.media.transcribe) row('توقيت الترجمة — OpenAI', mark(s.media.transcribe.configured, s.media.transcribe.model));
   if (s.research?.youtube) row('رادار القناة — YouTube', mark(s.research.youtube.configured, 'Data API v3'));
-  if (s.publish) row('النشر — Blotato', mark(s.publish.configured, 'YouTube · TikTok · Instagram · Facebook · X…'));
+  row('النشر — vidIQ', '● عبر Claude (حزمة النشر من «المصنع») · YouTube · TikTok · Instagram');
   const l = s.limits.perWindow;
-  row('حد مؤقت كل ' + s.limits.windowMinutes + ' دقائق', 'text ' + l.text + ' · image ' + l.image + ' · tts ' + l.tts + ' · video ' + l.video + (l.stt != null ? ' · stt ' + l.stt + ' · yt ' + l.yt + ' · publish ' + l.publish : ''));
+  row('حد مؤقت كل ' + s.limits.windowMinutes + ' دقائق', 'text ' + l.text + ' · image ' + l.image + ' · tts ' + l.tts + ' · video ' + l.video + (l.stt != null ? ' · stt ' + l.stt + ' · yt ' + l.yt : ''));
 }
 onStatus(renderConnection);
 $('statusrefresh').onclick = refreshStatus;
@@ -57,7 +57,9 @@ function validateBackup(data) {
   const storiesOk = data.stories == null || (Array.isArray(data.stories) && data.stories.length <= 1000 && data.stories.every((st) => st && uniqueId(st.id) && isOptStr(st.title, 500) && Array.isArray(st.sceneIds)));
   const productionsOk = data.productions == null || (Array.isArray(data.productions) && data.productions.length <= 1000 && data.productions.every((x) => x && uniqueId(x.id) && isOptStr(x.title, 500) && x.brief && typeof x.brief === 'object' && isStr(x.brief.idea, 6000) && (x.posts == null || Array.isArray(x.posts))));
   const radarOk = data.radar == null || (typeof data.radar === 'object' && !Array.isArray(data.radar) && isOptStr(data.radar.niche, 2000) && (data.radar.competitors == null || Array.isArray(data.radar.competitors)));
-  return charsOk && projectsOk && voiceOk && audioOk && storiesOk && productionsOk && radarOk;
+  const channelOk = data.channel == null || (typeof data.channel === 'object' && !Array.isArray(data.channel) && isOptStr(data.channel.brand, 100));
+  const musicOk = data.music == null || (Array.isArray(data.music) && data.music.length <= 500 && data.music.every((t) => t && uniqueId(t.id) && isStr(t.assetId, 100) && isOptStr(t.name, 200)));
+  return charsOk && projectsOk && voiceOk && audioOk && storiesOk && productionsOk && radarOk && channelOk && musicOk;
 }
 
 $('import').onchange = async (e) => {

@@ -167,4 +167,16 @@ async function youtubeSearch(body, env, h) {
   return h.json({ videos, units: usage.units, fetchedAt: new Date().toISOString() });
 }
 
-export { youtubeChannel, youtubeSearch, parseChannelQuery, isoSeconds };
+// POST /api/youtube/videos { ids } — current public statistics of up to 50 videos
+// (the owner's published videos, for the learning loop). 1 quota unit.
+async function youtubeVideos(body, env, h) {
+  const ids = Array.isArray(body?.ids) ? [...new Set(body.ids)] : [];
+  if (!ids.length || ids.length > 50 || ids.some((id) => typeof id !== 'string' || !/^[A-Za-z0-9_-]{11}$/.test(id))) return h.fail('أرسل من 1 إلى 50 رقم فيديو YouTube صالح.', 400);
+  if (!env.YOUTUBE_API_KEY) return h.fail('أضف مفتاح YouTube Data API من «الاتصال والبيانات».', 503);
+  const usage = { units: 0 };
+  const videos = await videoDetails(env, ids, h, usage);
+  if (videos instanceof Response) return videos;
+  return h.json({ videos, units: usage.units, fetchedAt: new Date().toISOString() });
+}
+
+export { youtubeChannel, youtubeSearch, youtubeVideos, parseChannelQuery, isoSeconds };

@@ -158,11 +158,16 @@ function renderRadar() {
   if (document.activeElement !== $('rniche')) $('rniche').value = r.niche || '';
   if (document.activeElement !== $('rmine')) $('rmine').value = r.mine?.query || $('rmine').value;
   for (const [id, key] of [['rbrand', 'brand'], ['rlang', 'language'], ['rformat', 'format'], ['rprovider', 'provider']]) if (r.settings[key]) $(id).value = r.settings[key];
+  if (!r.settings.provider) $('rprovider').value = db.channel.provider;
+  $('rprovider').value = writerFor($('rprovider').value);
   const ready = !!providerStatus?.research?.youtube?.configured;
   ['rminefetch', 'rcompfetch', 'rsearch'].forEach((id) => ($(id).disabled = radarBusy || !ready));
   $('rcompadd').disabled = radarBusy;
   $('rideas').disabled = radarBusy;
+  $('rperfrefresh').disabled = radarBusy || !ready;
+  $('rlearn').disabled = radarBusy;
   renderIdeas();
+  renderPerformance();
   renderMine();
   renderCompetitors();
   renderSearches();
@@ -236,14 +241,107 @@ $('rsearch').onclick = () => withRadarBusy(async () => {
   $('rstatus').textContent = 'وُجد ' + data.videos.length + ' فيديو (' + data.units + ' وحدة من الحصة).';
 });
 
-function radarBrief(format) {
+function radarBrief(format, { learnings = true } = {}) {
   const s = db.radar.settings;
+  const ch = db.channel;
+  const brand = s.brand || ch.brand;
   return {
     idea: (db.radar.niche || 'A YouTube channel in the niche shown by this data.').slice(0, 6000),
-    brand: s.brand || 'Origins Drawn', format, seconds: format === 'short' ? 45 : 300, language: s.language || 'en', goal: 'reach',
-    platforms: format === 'short' ? ['shorts', 'tiktok', 'instagram'] : ['youtube'], audience: null, character: null,
+    brand, format, seconds: channelSeconds(format), language: s.language || ch.language, goal: 'reach',
+    platforms: channelPlatforms(format).length ? channelPlatforms(format) : format === 'short' ? ['shorts'] : ['youtube'],
+    audience: brand === ch.brand ? ch.audience.slice(0, 500) : null, character: null,
+    learnings: learnings && brand === ch.brand && ch.learnings.rules ? ch.learnings.rules.slice(0, 2500) : null,
   };
 }
+
+// ---- Performance of my published videos, and what to learn from it ------------------
+
+const PERF_REFRESH_MS = 12 * 3600 * 1000;
+
+// YouTube ids of published productions and their Shorts.
+function publishedIds() {
+  const out = [];
+  for (const prod of db.productions) {
+    if (prod.published?.youtube?.videoId) out.push(prod.published.youtube.videoId);
+    for (const c of prod.clips || []) if (c.published?.youtube?.videoId) out.push(c.published.youtube.videoId);
+  }
+  return [...new Set(out)].slice(0, 50);
+}
+
+// My videos: the channel's latest uploads, refreshed by the numbers of published ones.
+function myVideos() {
+  const byId = new Map((db.radar.mine?.videos || []).map((v) => [v.id, v]));
+  for (const v of db.radar.perf?.videos || []) byId.set(v.id, { ...byId.get(v.id), ...v });
+  return [...byId.values()];
+}
+
+async function refreshPerformance({ quiet = false } = {}) {
+  const ids = publishedIds();
+  if (!ids.length) { if (!quiet) throw Error('لا توجد روابط يوتيوب منشورة بعد: الصقها في الإنتاج («روابط النشر»).'); return; }
+  const data = await api('/api/youtube/videos', { ids });
+  const at = data.fetchedAt || new Date().toISOString();
+  db.radar.perf = { videos: data.videos, at };
+  const byId = new Map(data.videos.map((v) => [v.id, v]));
+  const snap = (holder, id) => {
+    const v = byId.get(id);
+    if (!v) return;
+    holder.stats = [...(holder.stats || []), { at, views: v.views, likes: v.likes, comments: v.comments }].slice(-60);
+  };
+  for (const prod of db.productions) {
+    if (prod.published?.youtube?.videoId) snap(prod, prod.published.youtube.videoId);
+    for (const c of prod.clips || []) if (c.published?.youtube?.videoId) snap(c, c.published.youtube.videoId);
+  }
+  radarSave();
+  if (!quiet) $('rstatus').textContent = 'تم تحديث أرقام ' + data.videos.length + ' فيديو (' + data.units + ' وحدة).';
+}
+
+function renderPerformance() {
+  const box = $('rperfview');
+  box.replaceChildren();
+  const rows = performanceRows(db.productions, myVideos());
+  const l = db.channel.learnings;
+  if (!rows.length) box.append(node('p', 'بعد النشر، الصق روابط يوتيوب في الإنتاج (قسم «روابط النشر»)، أو حلّل قناتك أعلاه.', 'hint'));
+  else {
+    box.append(node('p', rows.length + ' فيديو' + (db.radar.perf?.at ? ' · آخر تحديث ' + new Date(db.radar.perf.at).toLocaleString('ar-MA') : '') + ' · النسبة مقارنة بوسيط القناة لنفس الشكل.', 'hint'));
+    const details = node('details');
+    details.open = rows.length <= 8;
+    details.append(node('summary', 'الأرقام'));
+    rows.slice(0, 40).forEach((r) => details.append(videoRow({ ...r, thumb: null }, (r.productionId ? 'من المصنع · ' : '') + compact(r.likes) + ' إعجاب · ' + compact(r.comments) + ' تعليق')));
+    box.append(details);
+  }
+  if (l.data) {
+    const d = l.data;
+    const card = node('div', null, 'hookcard');
+    card.append(node('strong', '🧠 الدروس (' + new Date(l.at).toLocaleDateString('ar-MA') + ')'));
+    if (d.summary) card.append(node('p', d.summary));
+    const list = (title, items, fmt) => { if (!items?.length) return; card.append(node('h4', title)); items.forEach((x) => card.append(node('p', '• ' + fmt(x), 'hint'))); };
+    list('ما ينجح', d.working, (f) => f.finding + ' → ' + f.action + (f.evidence.length ? ' (' + f.evidence.join('، ') + ')' : ''));
+    list('ما لا ينجح', d.notWorking, (f) => f.finding + ' → ' + f.action + (f.evidence.length ? ' (' + f.evidence.join('، ') + ')' : ''));
+    list('خطافات ناجحة', d.hookPatterns, (x) => x);
+    list('عناوين ناجحة', d.titlePatterns, (x) => x);
+    if (d.length?.long || d.length?.short) card.append(node('p', 'المدة: ' + [d.length.long, d.length.short].filter(Boolean).join(' · '), 'hint'));
+    list('تجارب قادمة', d.nextTests, (x) => x);
+    card.append(node('p', 'هذه القواعد تُرسل مع كل فكرة وسكريبت جديد (عدّلها من «ملف القناة» في المصنع):', 'hint'));
+    const pre = node('pre', l.rules);
+    pre.dir = 'ltr';
+    card.append(pre);
+    box.append(card);
+  }
+}
+
+$('rperfrefresh').onclick = () => withRadarBusy(() => refreshPerformance());
+
+$('rlearn').onclick = () => withRadarBusy(async () => {
+  const provider = $('rprovider').value;
+  if (!providerStatus?.providers?.[provider]?.configured) throw Error('الكاتب المختار غير مفعّل. أضف مفتاحه من «الاتصال والبيانات».');
+  const rows = performanceRows(db.productions, myVideos());
+  if (rows.length < 3) throw Error('أحتاج 3 فيديوهات منشورة على الأقل بأرقامها (حلّل قناتك أو الصق روابط النشر).');
+  $('rstatus').textContent = 'المساعد يقارن ' + rows.length + ' فيديو ويستخرج ما ينجح في قناتك…';
+  const r = await api('/api/skills/run', { provider, skill: 'learn', brief: radarBrief('long', { learnings: false }), context: { videos: learnVideosText(rows).slice(0, 30000), previous: (db.channel.learnings.rules || '').slice(0, 3000) } });
+  db.channel.learnings = { rules: r.data.rules, summary: r.data.summary, data: r.data, at: Date.now() };
+  touchChannel();
+  $('rstatus').textContent = 'تم استخراج الدروس: ستُطبق على كل فكرة وسكريبت جديد.';
+});
 
 $('rideas').onclick = () => withRadarBusy(async () => {
   const provider = $('rprovider').value;
@@ -272,11 +370,13 @@ async function approveIdea(index, now) {
     ...form,
     idea: [idea.title, idea.hook ? 'Hook: ' + idea.hook : '', 'Angle: ' + idea.angle, idea.whyNow ? 'Why now: ' + idea.whyNow : ''].filter(Boolean).join('\n').slice(0, 6000),
     brand,
-    characterId: brand === 'Origins Drawn' && db.characters.some((c) => c.id === 'drew') ? 'drew' : form.characterId,
+    characterId: brand === db.channel.brand && db.characters.some((c) => c.id === db.channel.characterId) ? db.channel.characterId : form.characterId,
     format: idea.format,
-    seconds: idea.format === 'short' ? 45 : 300,
-    language: s.language || form.language,
-    platforms: idea.format === 'short' ? ['shorts', 'tiktok', 'instagram'] : ['youtube'],
+    seconds: channelSeconds(idea.format),
+    language: s.language || db.channel.language,
+    platforms: channelPlatforms(idea.format).length ? channelPlatforms(idea.format) : idea.format === 'short' ? ['shorts'] : ['youtube'],
+    audience: brand === db.channel.brand ? db.channel.audience : form.audience,
+    voice: db.channel.voice,
     provider: s.provider || form.provider,
   };
   const prod = createProduction(brief, { kind: 'radar', title: idea.title, score: idea.score, basedOn: idea.basedOn });
@@ -291,5 +391,11 @@ async function approveIdea(index, now) {
   } else toast('أُنشئ الإنتاج بالفكرة. راجع البريف ثم اضغط «إنتاج كامل».');
 }
 
-onPage((page) => { if (page === 'radar') renderRadar(); });
+// Opening the radar refreshes the numbers of published videos twice a day (1 unit).
+onPage((page) => {
+  if (page !== 'radar') return;
+  renderRadar();
+  const stale = !db.radar.perf?.at || Date.now() - Date.parse(db.radar.perf.at) > PERF_REFRESH_MS;
+  if (stale && publishedIds().length && providerStatus?.research?.youtube?.configured && !radarBusy) withRadarBusy(() => refreshPerformance({ quiet: true }));
+});
 onStatus(() => { if (!$('radar').classList.contains('hidden')) renderRadar(); });

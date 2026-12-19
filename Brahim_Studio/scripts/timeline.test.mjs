@@ -59,7 +59,8 @@ test('clip lengths and scene counts stay within provider and format limits', () 
   assert.equal(T.sceneCountFor('short', 45), 8);
   assert.equal(T.sceneCountFor('short', 180), 10);
   assert.equal(T.sceneCountFor('long', 120), 6);
-  assert.equal(T.sceneCountFor('long', 900), 16);
+  assert.equal(T.sceneCountFor('long', 540), 18);
+  assert.equal(T.sceneCountFor('long', 900), 20);
 });
 
 test('production checks flag real platform limits', () => {

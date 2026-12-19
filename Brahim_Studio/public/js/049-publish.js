@@ -1,61 +1,43 @@
-// Publishing a production to the owner's connected accounts (through Blotato).
-// Nothing is posted without a click on «نشر» and a confirmation that lists every
-// destination. Every post is marked as AI-generated where the platform supports it.
+// Publishing through vidIQ. vidIQ has no API the app can call, so the app prepares a
+// publish kit (the approved files, the texts and the owner's own settings) and Claude
+// posts it with the owner's vidIQ connection: it shows each draft and publishes only
+// after the owner says yes. Nothing is ever posted from this page.
 
-const PUBLISH_LABELS = { youtube: 'YouTube', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', twitter: 'X', linkedin: 'LinkedIn', threads: 'Threads', bluesky: 'Bluesky', pinterest: 'Pinterest' };
-const TEXT_LIMITS = { twitter: 280, bluesky: 300, threads: 500, instagram: 2200, tiktok: 2200, linkedin: 3000, youtube: 5000, facebook: 6000, pinterest: 500 };
-
-let publishAccounts = null; // loaded once per session
-let publishLoading = false;
-let publishAutoLoaded = false; // the account list loads by itself once per session
+const PUBLISH_LABELS = { youtube: 'YouTube', shorts: 'YouTube Shorts', tiktok: 'TikTok', instagram: 'Instagram Reels', facebook: 'Facebook', twitter: 'X', linkedin: 'LinkedIn', threads: 'Threads', bluesky: 'Bluesky', pinterest: 'Pinterest' };
+const KIT_MAIN_PLATFORMS = { long: ['youtube'], short: ['shorts', 'tiktok', 'instagram'] };
+const TIKTOK_PRIVACY = [['PUBLIC_TO_EVERYONE', 'الجميع'], ['FOLLOWER_OF_CREATOR', 'المتابعون'], ['MUTUAL_FOLLOW_FRIENDS', 'الأصدقاء'], ['SELF_ONLY', 'أنا فقط']];
+const YT_PRIVACY = [['public', 'عام'], ['private', 'خاص'], ['unlisted', 'غير مدرج']];
 let publishBusy = false;
-const publishDrafts = new Map(); // productionId → { selected: Set, options: {}, texts: {}, titles: {}, schedule: '' }
 
-function publishDraft(prod) {
-  if (!publishDrafts.has(prod.id)) publishDrafts.set(prod.id, { selected: new Set(), options: {}, texts: {}, titles: {}, schedule: '' });
-  return publishDrafts.get(prod.id);
-}
-
-// Platform text from the publishing package, with sensible fallbacks.
-function publishTextFor(prod, platform) {
-  const pk = prod.package?.platforms || {};
-  const tags = (l) => (l?.length ? '\n\n' + l.join(' ') : '');
-  const anyCaption = () => (pk.instagram && pk.instagram.caption + tags(pk.instagram.hashtags)) || (pk.tiktok && pk.tiktok.caption + tags(pk.tiktok.hashtags)) || (pk.facebook && pk.facebook.caption + tags(pk.facebook.hashtags)) || (pk.shorts && pk.shorts.description + tags(pk.shorts.hashtags)) || pk.x?.post || pk.linkedin?.post || prod.script?.title || '';
-  const title = pk.shorts?.title || pk.youtube?.title || prod.script?.title || prod.title || '';
-  switch (platform) {
-    case 'youtube':
-      if (prod.brief.format === 'long' && pk.youtube) return { title: pk.youtube.title, text: pk.youtube.description + (pk.youtube.chapters.length ? '\n\n' + pk.youtube.chapters.map((c) => c.time + ' ' + c.label).join('\n') : '') };
-      if (pk.shorts) return { title: pk.shorts.title, text: pk.shorts.description + tags(pk.shorts.hashtags) };
-      if (pk.youtube) return { title: pk.youtube.title, text: pk.youtube.description };
-      return { title, text: anyCaption() };
-    case 'tiktok': return { title: '', text: pk.tiktok ? pk.tiktok.caption + tags(pk.tiktok.hashtags) : anyCaption() };
-    case 'instagram': return { title: '', text: pk.instagram ? pk.instagram.caption + tags(pk.instagram.hashtags) : anyCaption() };
-    case 'facebook': return { title: '', text: pk.facebook ? pk.facebook.caption + tags(pk.facebook.hashtags) : anyCaption() };
-    case 'twitter': return { title: '', text: pk.x?.post || title };
-    case 'linkedin': return { title: '', text: pk.linkedin ? pk.linkedin.post + tags(pk.linkedin.hashtags) : anyCaption() };
-    case 'bluesky': return { title: '', text: pk.x?.post || title };
-    case 'pinterest': return { title, text: anyCaption() };
-    default: return { title: '', text: anyCaption() };
+// The plan is kept on the production; owner-only choices start empty.
+function publishPlanOf(prod) {
+  if (!prod.publishPlan) {
+    const want = KIT_MAIN_PLATFORMS[prod.brief.format].filter((p) => prod.brief.platforms.includes(p));
+    prod.publishPlan = { platforms: want.length ? want : [KIT_MAIN_PLATFORMS[prod.brief.format][0]], clips: [], clipPlatforms: [...db.channel.shortPlatforms], publishAt: null, clipTimes: [], choices: { youtube: {}, tiktok: { isAiGenerated: true }, instagram: {} } };
   }
+  const plan = prod.publishPlan;
+  plan.choices ??= { youtube: {}, tiktok: {}, instagram: {} };
+  for (const k of ['youtube', 'tiktok', 'instagram']) plan.choices[k] ??= {};
+  plan.clips = (plan.clips || []).filter((i) => prod.clips?.[i]?.assetId);
+  plan.clipTimes ??= [];
+  return plan;
 }
 
-async function loadPublishAccounts() {
-  if (publishLoading) return;
-  publishLoading = true;
-  try {
-    const r = await fetch('/api/publish/accounts', { cache: 'no-store' });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw Error(data.error || 'تعذر جلب الحسابات (' + r.status + ').');
-    publishAccounts = data.accounts;
-    if (!publishAccounts.length) toast('لا توجد حسابات مربوطة في Blotato. اربطها من my.blotato.com ثم حدّث.');
-  } catch (e) {
-    toast(e.message);
-  } finally {
-    publishLoading = false;
-    const prod = currentProduction();
-    if (prod) renderPublishPanel(prod, $('fpublish'));
-  }
+// The next evenings at the channel's posting hour, one day apart (main video first).
+function suggestTimes(prod, plan) {
+  const now = Date.now();
+  plan.publishAt = nextLocalSlot(now, { hour: db.channel.postHour, timeZone: db.channel.timeZone });
+  plan.clipTimes = (prod.clips || []).map((_, i) => nextLocalSlot(now, { hour: db.channel.postHour, timeZone: db.channel.timeZone, days: i + 1 }));
 }
+
+const localInput = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+};
+const fromLocalInput = (v) => (v ? new Date(v).toISOString() : null);
+const zoneTime = (iso) => (iso ? new Date(iso).toLocaleString('en-US', { timeZone: db.channel.timeZone, weekday: 'short', hour: 'numeric', minute: '2-digit' }) + ' (' + db.channel.timeZone.split('/').pop().replace('_', ' ') + ')' : '');
 
 function selectField(labelText, values, current, onChange, placeholder) {
   const wrap = node('div');
@@ -79,272 +61,299 @@ function checkField(labelText, checked, onChange) {
   return l;
 }
 
-function defaultOptions(prod, account) {
-  const kids = prod.package?.platforms?.youtube?.madeForKids === true;
-  return {
-    youtube: { privacyStatus: 'public', shouldNotifySubscribers: true, isMadeForKids: kids, playlistIds: [] },
-    tiktok: { privacyLevel: '', disabledComments: false, disabledDuet: false, disabledStitch: false, isBrandedContent: false, isYourBrand: false },
-    instagram: { mediaType: 'reel', shareToFeed: true },
-    facebook: { pageId: account.pages[0]?.id || '', mediaType: 'reel' },
-    linkedin: { pageId: '' },
-    pinterest: { boardId: account.boards[0]?.id || '' },
-  }[account.platform] || {};
+// Yes/no asked explicitly: nothing is preselected.
+function yesNoField(labelText, value, onChange, yes = 'نعم', no = 'لا') {
+  return selectField(labelText, [['yes', yes], ['no', no]], value === true ? 'yes' : value === false ? 'no' : '', (v) => onChange(v === 'yes' ? true : v === 'no' ? false : undefined), 'اختر…');
 }
 
-function accountCard(prod, draft, a) {
-  const card = node('div', null, 'acct');
-  const opts = (draft.options[a.id] ??= defaultOptions(prod, a));
-  const selected = draft.selected.has(a.id);
-  card.append(checkField(PUBLISH_LABELS[a.platform] + ' — ' + (a.name || a.username || a.id) + (a.username && a.name ? ' (@' + a.username + ')' : ''), selected, (on) => {
-    if (on) draft.selected.add(a.id); else draft.selected.delete(a.id);
+function kitFiles(prod) {
+  const base = slug(prod.title);
+  return {
+    video: base + '.' + extFor(prod.render?.mime),
+    thumbnail: prod.brief.format === 'long' && prod.thumbnail?.finalAssetId ? base + '-thumbnail.jpg' : null,
+    clips: (prod.clips || []).map((c, i) => (c.assetId ? base + '-short-' + (i + 1) + '.' + extFor(c.mime) : null)),
+  };
+}
+
+const kitAttribution = (prod) => (prod.mix?.music?.attribution ? 'Music: ' + prod.mix.music.attribution : '');
+
+function currentKit(prod) {
+  return buildVidiqKit(prod, publishPlanOf(prod), { files: kitFiles(prod), attribution: kitAttribution(prod) });
+}
+
+function claudeMessage(prod, kit) {
+  const files = [kit.posts.map((p) => p.video), kit.posts.map((p) => p.thumbnail)].flat().filter(Boolean);
+  return [
+    'Publish this approved Brahim Studio video with my vidIQ connection.',
+    'Follow the publish kit below exactly: one draft per post, with its destinations, texts, settings and time. Do not change my choices or add settings I did not choose.',
+    'Files (in the kit ZIP I downloaded, or attached here): ' + [...new Set(files)].join(', ') + '. If they are not attached, ask me to pick each one with the vidIQ upload picker.',
+    'Before publishing, show me every draft with its settings and wait for my yes. Then publish, check the status, and give me the links.',
+    '',
+    '```json',
+    JSON.stringify(kit, null, 2),
+    '```',
+  ].join('\n');
+}
+
+function claudeReadme(prod, kit) {
+  return [
+    '# Publish with vidIQ (through Claude)',
+    '',
+    'This folder holds an approved Brahim Studio production: ' + prod.title,
+    '',
+    '1. Open a conversation with Claude that has the vidIQ connector.',
+    '2. Attach the video files (and the thumbnail) from this folder, and paste the message from CLAUDE-MESSAGE.txt.',
+    '3. Claude uploads the files to vidIQ, creates one draft per post from vidiq-publish.json, shows you each draft, and publishes only after your yes.',
+    '4. Paste the links Claude gives you back into Brahim Studio (production → «روابط النشر») so the learning loop can read the numbers.',
+    '',
+    'Posts:',
+    ...kit.posts.map((p) => '- ' + p.label + ' → ' + p.destinations.map((d) => d.platform).join(', ') + (p.publishAt ? ' at ' + p.publishAt : ' (now)')),
+    '',
+    'After publishing:',
+    ...kit.afterPublish.map((x) => '- ' + x),
+  ].join('\n');
+}
+
+async function downloadKit(prod) {
+  if (publishBusy) return;
+  const plan = publishPlanOf(prod);
+  const problems = kitProblems(prod, plan, { approved: approved(prod) });
+  if (problems.length) return toast(problems[0]);
+  publishBusy = true;
+  renderPublishPanel(prod, $('fpublish'));
+  try {
+    const kit = currentKit(prod);
+    const names = kitFiles(prod);
+    const files = [];
+    const addAsset = async (name, id) => {
+      const blob = await assetBlob(id);
+      if (!blob) throw Error('الملف ' + name + ' غير متاح في هذا الجهاز.');
+      files.push({ name, data: new Uint8Array(await blob.arrayBuffer()) });
+    };
+    $('fstatus').textContent = 'تجهيز حزمة النشر…';
+    files.push({ name: 'vidiq-publish.json', data: JSON.stringify(kit, null, 2) });
+    files.push({ name: 'CLAUDE-MESSAGE.txt', data: claudeMessage(prod, kit) });
+    files.push({ name: 'README.md', data: claudeReadme(prod, kit) });
+    if (prod.captions) files.push({ name: slug(prod.title) + '.srt', data: toSrt(prod.captions.cues) });
+    if (kit.posts.some((p) => p.key === 'main')) await addAsset(names.video, prod.render.assetId);
+    if (names.thumbnail && kit.posts.some((p) => p.thumbnail)) await addAsset(names.thumbnail, prod.thumbnail.finalAssetId);
+    for (const i of plan.clips) await addAsset(names.clips[i], prod.clips[i].assetId);
+    const zip = new Blob(zipChunks(files), { type: 'application/zip' });
+    downloadBlob(zip, 'vidiq-kit-' + slug(prod.title) + '.zip');
+    plan.kitAt = new Date().toISOString();
+    touchProduction(prod);
+    save();
+    $('fstatus').textContent = 'تم تحميل حزمة النشر (' + Math.round(zip.size / 1048576) + ' MB). افتح محادثة مع Claude فيها vidIQ، أرفق الملفات، والصق الرسالة.';
+  } catch (e) {
+    $('fstatus').textContent = 'تعذر تجهيز الحزمة: ' + e.message;
+  } finally {
+    publishBusy = false;
     renderPublishPanel(prod, $('fpublish'));
-  }));
-  if (!selected) return card;
-  const base = publishTextFor(prod, a.platform);
-  const row = node('div', null, 'row');
-  if (a.platform === 'youtube') {
-    row.append(selectField('الظهور', [['public', 'عام'], ['unlisted', 'غير مدرج'], ['private', 'خاص']], opts.privacyStatus, (v) => (opts.privacyStatus = v)));
-    if (a.pages.length) row.append(selectField('قائمة تشغيل (اختياري)', a.pages.map((p) => [p.id, p.name || p.id]), opts.playlistIds[0] || '', (v) => (opts.playlistIds = v ? [v] : []), 'بدون'));
-    card.append(row, checkField('إشعار المشتركين', opts.shouldNotifySubscribers, (v) => (opts.shouldNotifySubscribers = v)), checkField('موجّه للأطفال (Made for kids)', opts.isMadeForKids, (v) => (opts.isMadeForKids = v)));
-  } else if (a.platform === 'tiktok') {
-    row.append(selectField('من يمكنه المشاهدة؟', [['PUBLIC_TO_EVERYONE', 'الجميع'], ['FOLLOWER_OF_CREATOR', 'المتابعون'], ['MUTUAL_FOLLOW_FRIENDS', 'الأصدقاء'], ['SELF_ONLY', 'أنا فقط']], opts.privacyLevel, (v) => (opts.privacyLevel = v), 'اختر…'));
-    card.append(row, checkField('السماح بالتعليقات', !opts.disabledComments, (v) => (opts.disabledComments = !v)), checkField('السماح بـ Duet', !opts.disabledDuet, (v) => (opts.disabledDuet = !v)), checkField('السماح بـ Stitch', !opts.disabledStitch, (v) => (opts.disabledStitch = !v)), checkField('محتوى ترويجي لعلامة تجارية', opts.isBrandedContent, (v) => (opts.isBrandedContent = v)));
-  } else if (a.platform === 'instagram') {
-    row.append(selectField('النوع', [['reel', 'Reel'], ['story', 'Story']], opts.mediaType, (v) => (opts.mediaType = v)));
-    card.append(row, checkField('إظهاره في الشبكة (Feed) أيضًا', opts.shareToFeed, (v) => (opts.shareToFeed = v)));
-  } else if (a.platform === 'facebook') {
-    row.append(selectField('الصفحة', a.pages.map((p) => [p.id, p.name || p.id]), opts.pageId, (v) => (opts.pageId = v), a.pages.length ? null : 'لا توجد صفحات'));
-    row.append(selectField('النوع', [['reel', 'Reel'], ['video', 'فيديو عادي']], opts.mediaType, (v) => (opts.mediaType = v)));
-    card.append(row);
-  } else if (a.platform === 'linkedin' && a.pages.length) {
-    row.append(selectField('النشر باسم', a.pages.map((p) => [p.id, p.name || p.id]), opts.pageId, (v) => (opts.pageId = v), 'حسابي الشخصي'));
-    card.append(row);
-  } else if (a.platform === 'pinterest') {
-    row.append(selectField('اللوحة', a.boards.map((b) => [b.id, b.name || b.id]), opts.boardId, (v) => (opts.boardId = v), a.boards.length ? null : 'لا توجد لوحات'));
-    card.append(row);
   }
-  if (['youtube', 'pinterest'].includes(a.platform)) {
-    const l = node('label', 'العنوان');
-    const t = node('input');
-    t.dir = 'auto';
-    t.maxLength = 100;
-    t.value = draft.titles[a.id] ?? base.title;
-    t.oninput = () => (draft.titles[a.id] = t.value);
-    card.append(l, t);
+}
+
+function renderPublishedLinks(prod, box) {
+  const wrap = node('div', null, 'card');
+  wrap.append(node('h4', '🔗 روابط النشر (بعد أن ينشر Claude)'));
+  wrap.append(node('p', 'الصق الروابط هنا: الرادار يقرأ أرقام فيديوهات يوتيوب منها، ويتعلم منها في الفيديوهات القادمة.', 'hint'));
+  const rows = [['main', 'الفيديو', prod.published || {}, prod.brief.format === 'long' ? ['youtube'] : ['youtube', 'tiktok', 'instagram']]];
+  (prod.clips || []).forEach((c, i) => c.assetId && rows.push(['clip' + i, 'Short ' + (i + 1), c.published || {}, ['youtube', 'tiktok', 'instagram']]));
+  for (const [key, label, current, platforms] of rows) {
+    for (const p of platforms) {
+      const l = node('label', label + ' — ' + PUBLISH_LABELS[p]);
+      const input = node('input');
+      input.dir = 'ltr';
+      input.type = 'url';
+      input.placeholder = 'https://…';
+      input.value = current[p]?.url || '';
+      input.onchange = () => {
+        const url = input.value.trim();
+        const target = key === 'main' ? (prod.published ??= {}) : (prod.clips[Number(key.slice(4))].published ??= {});
+        if (!url) delete target[p];
+        else {
+          if (!/^https:\/\//.test(url)) { toast('الصق رابطًا يبدأ بـ https://'); input.value = target[p]?.url || ''; return; }
+          const videoId = p === 'youtube' ? youtubeIdFrom(url) : null;
+          if (p === 'youtube' && !videoId) { toast('هذا ليس رابط فيديو يوتيوب.'); input.value = target[p]?.url || ''; return; }
+          target[p] = { url, at: target[p]?.at || new Date().toISOString(), ...(videoId ? { videoId } : {}) };
+        }
+        touchProduction(prod);
+        save();
+        renderFactoryList();
+        toast('تم الحفظ');
+      };
+      wrap.append(l, input);
+    }
   }
-  const l = node('label', 'النص (' + (TEXT_LIMITS[a.platform] || 5000) + ' حرف كحد أقصى)');
-  const ta = node('textarea');
-  ta.dir = 'auto';
-  ta.style.minHeight = '110px';
-  ta.value = draft.texts[a.id] ?? base.text;
-  ta.oninput = () => (draft.texts[a.id] = ta.value);
-  card.append(l, ta);
-  return card;
+  box.append(wrap);
 }
 
 function renderPostHistory(prod, box) {
   if (!prod.posts?.length) return;
-  box.append(node('h4', 'سجل النشر'));
+  const details = node('details');
+  details.append(node('summary', 'سجل النشر القديم (Blotato)'));
   for (const post of prod.posts.slice().reverse()) {
     const row = node('div', null, 'storyitem');
     const info = node('div');
-    const label = { 'in-progress': 'قيد النشر…', scheduled: 'مجدول ' + (post.scheduledTime ? new Date(post.scheduledTime).toLocaleString() : ''), published: 'منشور ✓', failed: 'فشل' }[post.status] || post.status;
-    info.append(node('strong', PUBLISH_LABELS[post.platform] + ' — ' + post.accountName), node('span', label, 'pill' + (post.status === 'published' ? '' : ' wait')));
-    if (post.errorMessage) info.append(node('div', post.errorMessage, 'error'));
+    const label = { 'in-progress': 'لم تُعرف النتيجة', scheduled: 'مجدول ' + (post.scheduledTime ? new Date(post.scheduledTime).toLocaleString() : ''), published: 'منشور ✓', failed: 'فشل' }[post.status] || post.status;
+    info.append(node('strong', (PUBLISH_LABELS[post.platform] || post.platform) + ' — ' + (post.accountName || '')), node('span', label, 'pill' + (post.status === 'published' ? '' : ' wait')));
     row.append(info);
-    if (post.publicUrl) {
+    if (post.publicUrl && /^https:\/\//.test(post.publicUrl)) {
       const link = node('a', 'فتح');
       link.href = post.publicUrl;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       row.append(link);
     }
-    box.append(row);
+    details.append(row);
   }
-  if (prod.posts.some((p) => p.status === 'in-progress')) box.append(button('تحديث حالة النشر', () => pollPosts(prod, 1)));
+  box.append(details);
 }
 
 function renderPublishPanel(prod, box) {
-  if (!box) return;
   box.replaceChildren();
-  const details = node('details');
-  details.open = !!prod.render;
-  details.append(node('summary', '🚀 النشر على حساباتك'));
-  box.append(details);
-  const configured = providerStatus?.publish?.configured;
-  if (!prod.render) details.append(node('p', 'أنشئ «الفيديو النهائي» أولًا، ثم انشره من هنا.', 'hint'));
-  if (!configured) {
-    details.append(node('p', 'النشر يحتاج مفتاح Blotato: اربط حساباتك (YouTube، TikTok، Instagram، Facebook، X، LinkedIn…) في my.blotato.com، ثم ضع المفتاح في «الاتصال والبيانات».', 'hint'));
-    details.append(button('فتح الإعدادات', () => go('settings')));
-    renderPostHistory(prod, details);
+  if (!prod.render) return renderPostHistory(prod, box);
+  const plan = publishPlanOf(prod);
+  const ok = approved(prod);
+  const details = node('details', null, 'publish');
+  details.open = ok;
+  details.append(node('summary', '🚀 النشر عبر vidIQ'));
+  if (!ok) {
+    details.append(node('p', 'وافق على الفيديو أولًا (زر «موافق» أعلاه). بعد الموافقة تختار الإعدادات هنا، ثم يجهّز التطبيق حزمة النشر لـ Claude.', 'hint'));
+    box.append(details);
+    renderPostHistory(prod, box);
     return;
   }
-  if (!publishAccounts) {
-    // Listing accounts is free and changes nothing: do it once when a video is ready.
-    if (prod.render && !publishAutoLoaded && !publishLoading) { publishAutoLoaded = true; setTimeout(loadPublishAccounts, 0); }
-    const b = button(publishLoading || (prod.render && !publishAutoLoaded) ? 'جارٍ التحميل…' : 'تحميل حساباتي المربوطة', loadPublishAccounts);
-    b.disabled = publishLoading;
-    details.append(b);
-    renderPostHistory(prod, details);
-    return;
+  details.append(node('p', 'التطبيق لا ينشر بنفسه: يجهّز حزمة فيها الملفات والنصوص وإعداداتك، وClaude ينشرها بحساب vidIQ الخاص بك بعد أن يعرض عليك كل مسودة وتوافق عليها. الحسابات المربوطة في vidIQ: YouTube وTikTok وInstagram.', 'hint'));
+  const changed = () => { touchProduction(prod); save(); renderPublishPanel(prod, $('fpublish')); };
+
+  // Destinations of the main video.
+  details.append(node('h4', 'الفيديو الرئيسي'));
+  const chips = node('div', null, 'chips');
+  for (const p of KIT_MAIN_PLATFORMS[prod.brief.format]) {
+    chips.append(checkField(PUBLISH_LABELS[p], plan.platforms.includes(p), (on) => {
+      plan.platforms = on ? [...new Set([...plan.platforms, p])] : plan.platforms.filter((x) => x !== p);
+      changed();
+    }));
   }
-  const draft = publishDraft(prod);
-  if (!draft.selected.size && !draft.touched) {
-    // Pre-select accounts on the platforms chosen in the brief.
-    const wanted = new Set(prod.brief.platforms.map((p) => ({ shorts: 'youtube', x: 'twitter' })[p] || p));
-    publishAccounts.filter((a) => wanted.has(a.platform)).forEach((a) => draft.selected.add(a.id));
-    draft.touched = true;
+  details.append(chips);
+
+  // Shorts cut from the long video.
+  const clips = (prod.clips || []).map((c, i) => [c, i]).filter(([c]) => c.assetId);
+  if (clips.length) {
+    details.append(node('h4', 'مقاطع Shorts'));
+    const clipChips = node('div', null, 'chips');
+    for (const [c, i] of clips) {
+      clipChips.append(checkField((i + 1) + '. ' + c.title, plan.clips.includes(i), (on) => {
+        plan.clips = on ? [...new Set([...plan.clips, i])].sort() : plan.clips.filter((x) => x !== i);
+        changed();
+      }));
+    }
+    details.append(clipChips);
+    if (plan.clips.length) {
+      const where = node('div', null, 'chips');
+      for (const p of ['shorts', 'tiktok', 'instagram']) {
+        where.append(checkField('المقاطع على ' + PUBLISH_LABELS[p], plan.clipPlatforms.includes(p), (on) => {
+          plan.clipPlatforms = on ? [...new Set([...plan.clipPlatforms, p])] : plan.clipPlatforms.filter((x) => x !== p);
+          changed();
+        }));
+      }
+      details.append(where);
+    }
   }
-  publishAccounts.forEach((a) => details.append(accountCard(prod, draft, a)));
-  const l = node('label', 'موعد النشر (اتركه فارغًا للنشر الآن)');
-  const when = node('input');
-  when.type = 'datetime-local';
-  when.value = draft.schedule;
-  when.onchange = () => (draft.schedule = when.value);
-  details.append(l, when);
+
+  // Time.
+  details.append(node('h4', 'الموعد'));
+  const timeRow = node('div', null, 'row');
+  const mainTime = node('div');
+  const tl = node('label', 'نشر الفيديو الرئيسي (فارغ = فورًا بعد موافقتك عند Claude)');
+  const ti = node('input');
+  ti.type = 'datetime-local';
+  ti.value = localInput(plan.publishAt);
+  ti.onchange = () => { plan.publishAt = fromLocalInput(ti.value); changed(); };
+  mainTime.append(tl, ti);
+  if (plan.publishAt) mainTime.append(node('small', '= ' + zoneTime(plan.publishAt)));
+  timeRow.append(mainTime);
+  details.append(timeRow);
+  for (const i of plan.clips) {
+    const wrap = node('div');
+    const l = node('label', 'Short ' + (i + 1));
+    const input = node('input');
+    input.type = 'datetime-local';
+    input.value = localInput(plan.clipTimes[i]);
+    input.onchange = () => { plan.clipTimes[i] = fromLocalInput(input.value); changed(); };
+    wrap.append(l, input);
+    if (plan.clipTimes[i]) wrap.append(node('small', '= ' + zoneTime(plan.clipTimes[i])));
+    details.append(wrap);
+  }
+  const times = node('div', null, 'actions');
+  times.append(button('اقتراح: ' + String(db.channel.postHour).padStart(2, '0') + ':00 بتوقيت ' + db.channel.timeZone.split('/').pop().replace('_', ' ') + ' (المقاطع يومًا بعد يوم)', () => { suggestTimes(prod, plan); changed(); }));
+  times.append(button('بدون جدولة', () => { plan.publishAt = null; plan.clipTimes = []; changed(); }));
+  details.append(times);
+
+  // The owner's own settings, per platform.
+  const yt = plan.platforms.includes('youtube') || plan.platforms.includes('shorts') || (plan.clips.length && plan.clipPlatforms.includes('shorts'));
+  const tt = plan.platforms.includes('tiktok') || (plan.clips.length && plan.clipPlatforms.includes('tiktok'));
+  const ig = plan.platforms.includes('instagram') || (plan.clips.length && plan.clipPlatforms.includes('instagram'));
+  if (yt) {
+    const c = plan.choices.youtube;
+    details.append(node('h4', 'YouTube'));
+    const row = node('div', null, 'row');
+    row.append(selectField('من يمكنه المشاهدة؟', YT_PRIVACY, c.privacyStatus, (v) => { c.privacyStatus = v || undefined; changed(); }, 'اختر…'));
+    row.append(yesNoField('محتوى واقعي معدّل أو اصطناعي؟', c.containsSyntheticMedia, (v) => { c.containsSyntheticMedia = v; changed(); }));
+    details.append(row);
+    details.append(node('p', 'نصيحة لأول فيديو: «خاص» لتراجعه على يوتيوب ثم تجعله عامًا. مع موعد: «عام» يُنشر تلقائيًا في الموعد (يبقى خاصًا قبله). سؤال يوتيوب عن المحتوى الاصطناعي يخص المشاهد الواقعية المعدّلة؛ الرسوم المتحركة الواضحة غالبًا لا تحتاجه — القرار لك.', 'hint'));
+  }
+  if (tt) {
+    const c = plan.choices.tiktok;
+    details.append(node('h4', 'TikTok'));
+    const row = node('div', null, 'row');
+    row.append(selectField('من يمكنه المشاهدة؟', TIKTOK_PRIVACY, c.privacyLevel, (v) => { c.privacyLevel = v || undefined; changed(); }, 'اختر…'));
+    row.append(yesNoField('السماح بالتعليقات؟', c.allowComment, (v) => { c.allowComment = v; changed(); }));
+    details.append(row);
+    details.append(checkField('أوافق على تأكيد استعمال الموسيقى الخاص بتيك توك (Music Usage Confirmation)', c.musicUsageConfirmed === true, (v) => { c.musicUsageConfirmed = v || undefined; changed(); }));
+    details.append(checkField('علامة «محتوى مولّد بالذكاء الاصطناعي»', c.isAiGenerated, (v) => { c.isAiGenerated = v; changed(); }));
+  }
+  if (ig) {
+    const c = plan.choices.instagram;
+    details.append(node('h4', 'Instagram'));
+    details.append(checkField('علامة «AI info» (محتوى بالذكاء الاصطناعي)', c.isAiGenerated, (v) => { c.isAiGenerated = v; changed(); }));
+  }
+
+  // Kit.
+  const problems = kitProblems(prod, plan, { approved: ok });
+  if (problems.length) {
+    const list = node('div', null, 'checks');
+    problems.forEach((p) => { const row = node('div'); row.append(node('span', '⚠', 'warn'), node('span', p)); list.append(row); });
+    details.append(list);
+  }
+  const kit = problems.length ? null : currentKit(prod);
+  if (kit) {
+    const summary = kit.posts.map((p) => '• ' + p.label + ' → ' + p.destinations.map((d) => d.platform).join(' + ') + (p.publishAt ? ' · ' + zoneTime(p.publishAt) : ' · فورًا')).join('\n');
+    details.append(node('pre', summary));
+  }
   const actions = node('div', null, 'actions');
-  const publishButton = button(publishBusy ? 'جارٍ النشر…' : '🚀 نشر على الحسابات المختارة', () => publishNow(prod), 'primary');
-  publishButton.disabled = publishBusy || !prod.render || !draft.selected.size;
-  actions.append(publishButton, button('تحديث الحسابات', () => { publishAccounts = null; loadPublishAccounts(); }));
-  details.append(actions);
-  details.append(node('p', 'الفيديو يُرفع إلى تخزين Blotato ثم يُنشر بالنص الخاص بكل منصة. علامة «محتوى بالذكاء الاصطناعي» تُفعَّل تلقائيًا حيث تتوفر.', 'hint'));
-  renderPostHistory(prod, details);
-}
-
-async function uploadForPublish(assetId, mime) {
-  const record = await getAsset(assetId).catch(() => null);
-  let response;
-  if (db.sync.enabled && (!record || record.uploaded)) {
-    response = await fetch('/api/publish/upload', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Brahim-Request-Id': newRequestId() }, body: JSON.stringify({ assetId }) });
-    if (response.status !== 409 || !record) {
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) throw Error(data.error || 'تعذر رفع الملف (' + response.status + ').');
-      return data.url;
-    }
-  }
-  const blob = record?.blob || await assetBlob(assetId);
-  if (!blob) throw Error('الملف غير متاح في هذا الجهاز.');
-  response = await fetch('/api/publish/upload', { method: 'POST', headers: { 'Content-Type': mime, 'X-Brahim-Request-Id': newRequestId() }, body: blob });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(data.error || 'تعذر رفع الملف (' + response.status + ').');
-  return data.url;
-}
-
-function publishProblems(prod, draft, accounts) {
-  const problems = [];
-  if (prod.render.size > 90_000_000) problems.push('الفيديو النهائي ' + Math.round(prod.render.size / 1048576) + 'MB، وحد الرفع للنشر 90MB. حمّله وانشره يدويًا، أو أعد التركيب بمدة أقصر.');
-  for (const a of accounts) {
-    const o = draft.options[a.id] || {};
-    const text = draft.texts[a.id] ?? publishTextFor(prod, a.platform).text;
-    const name = PUBLISH_LABELS[a.platform] + ' (' + (a.name || a.username) + ')';
-    if (a.platform === 'tiktok' && !o.privacyLevel) problems.push(name + ': اختر من يمكنه المشاهدة.');
-    if (a.platform === 'facebook' && !o.pageId) problems.push(name + ': اختر صفحة.');
-    if (a.platform === 'pinterest' && !o.boardId) problems.push(name + ': اختر لوحة.');
-    if (a.platform === 'youtube' && !(draft.titles[a.id] ?? publishTextFor(prod, 'youtube').title).trim()) problems.push(name + ': العنوان مطلوب.');
-    if (text.length > (TEXT_LIMITS[a.platform] || 5000)) problems.push(name + ': النص أطول من ' + TEXT_LIMITS[a.platform] + ' حرف.');
-  }
-  return problems;
-}
-
-async function publishNow(prod) {
-  if (publishBusy || !prod.render) return;
-  const draft = publishDraft(prod);
-  const accounts = publishAccounts.filter((a) => draft.selected.has(a.id));
-  if (!accounts.length) return toast('اختر حسابًا واحدًا على الأقل.');
-  const problems = publishProblems(prod, draft, accounts);
-  if (problems.length) return toast(problems[0]);
-  let scheduledTime = null;
-  if (draft.schedule) {
-    const t = new Date(draft.schedule);
-    if (!(t.getTime() > Date.now() + 60_000)) return toast('موعد النشر يجب أن يكون في المستقبل.');
-    scheduledTime = t.toISOString();
-  }
-  const privacy = (a) => {
-    const o = draft.options[a.id] || {};
-    if (a.platform === 'youtube') return { public: 'عام', unlisted: 'غير مدرج', private: 'خاص' }[o.privacyStatus];
-    if (a.platform === 'tiktok') return { PUBLIC_TO_EVERYONE: 'الجميع', FOLLOWER_OF_CREATOR: 'المتابعون', MUTUAL_FOLLOW_FRIENDS: 'الأصدقاء', SELF_ONLY: 'أنا فقط' }[o.privacyLevel];
-    return 'عام';
-  };
-  const warnings = [];
-  if (prod.review && prod.review.ai.verdict !== 'ready') warnings.push('⚠ المراجعة اقترحت تعديلات قبل النشر.');
-  if (renderNotH264(prod.render) && accounts.some((a) => ['instagram', 'tiktok', 'facebook', 'twitter', 'threads'].includes(a.platform))) warnings.push('⚠ الفيديو بترميز ' + renderFormatLabel(prod.render) + ' وليس H.264: تيك توك وإنستغرام وفيسبوك قد يرفضونه. ركّبه على iPhone أو Chrome للحاسوب.');
-  const message = [
-    (scheduledTime ? 'سيتم جدولة النشر في ' + new Date(scheduledTime).toLocaleString() : 'سيتم النشر الآن') + ' على حسابات حقيقية:',
-    ...accounts.map((a) => '• ' + PUBLISH_LABELS[a.platform] + ' — ' + (a.name || a.username) + ' — ' + privacy(a)),
-    'الفيديو: «' + prod.title + '» (' + clock(prod.render.duration) + ')',
-    ...warnings,
-    '',
-    'المنشور يصل لجمهور حقيقي، والحذف بعده يتم من المنصة نفسها. متابعة؟',
-  ].join('\n');
-  if (!confirm(message)) return;
-
-  publishBusy = true;
-  renderPublishPanel(prod, $('fpublish'));
-  try {
-    $('fstatus').textContent = 'رفع الفيديو إلى تخزين Blotato…';
-    if (prod.publicMedia?.assetId !== prod.render.assetId) {
-      prod.publicMedia = { assetId: prod.render.assetId, url: await uploadForPublish(prod.render.assetId, prod.render.mime) };
-      save();
-    }
-    let thumbUrl = null;
-    if (prod.thumbnail?.finalAssetId && accounts.some((a) => a.platform === 'youtube' || a.platform === 'instagram')) {
-      if (prod.publicThumb?.assetId === prod.thumbnail.finalAssetId) thumbUrl = prod.publicThumb.url;
-      else {
-        try {
-          thumbUrl = await uploadForPublish(prod.thumbnail.finalAssetId, 'image/jpeg');
-          prod.publicThumb = { assetId: prod.thumbnail.finalAssetId, url: thumbUrl };
-          save();
-        } catch { thumbUrl = null; }
-      }
-    }
-    let sent = 0;
-    for (const a of accounts) {
-      $('fstatus').textContent = 'إرسال إلى ' + PUBLISH_LABELS[a.platform] + ' (' + (sent + 1) + ' من ' + accounts.length + ')…';
-      const base = publishTextFor(prod, a.platform);
-      const options = { ...(draft.options[a.id] || {}) };
-      if (a.platform === 'youtube') { options.title = draft.titles[a.id] ?? base.title; if (thumbUrl && prod.brief.format === 'long') options.thumbnailUrl = thumbUrl; }
-      if (a.platform === 'pinterest') options.title = draft.titles[a.id] ?? base.title;
-      if (a.platform === 'instagram' && thumbUrl && prod.brief.format === 'short') options.coverImageUrl = thumbUrl;
-      const entry = { platform: a.platform, accountId: a.id, accountName: a.name || a.username || a.id, at: new Date().toISOString() };
-      try {
-        const r = await api('/api/publish/post', { confirm: true, platform: a.platform, accountId: a.id, text: draft.texts[a.id] ?? base.text, mediaUrls: [prod.publicMedia.url], isVideo: true, options, scheduledTime });
-        prod.posts.push({ ...entry, id: r.postSubmissionId, status: r.scheduledTime ? 'scheduled' : 'in-progress', scheduledTime: r.scheduledTime });
-        sent++;
-      } catch (e) {
-        prod.posts.push({ ...entry, id: null, status: 'failed', errorMessage: e.message });
-      }
+  const zipBtn = button(publishBusy ? 'جارٍ التجهيز…' : '📦 تحميل حزمة النشر (الملفات + الإعدادات)', () => downloadKit(prod), 'primary');
+  zipBtn.disabled = publishBusy || !kit;
+  const copyBtn = button('📋 نسخ الرسالة لـ Claude', async () => {
+    try {
+      await navigator.clipboard.writeText(claudeMessage(prod, kit));
+      plan.copiedAt = new Date().toISOString();
       touchProduction(prod);
       save();
+      toast('تم النسخ. الصقها في محادثة Claude التي فيها vidIQ، مع ملفات الفيديو.');
+    } catch {
+      toast('تعذر النسخ. حمّل الحزمة: فيها الرسالة في CLAUDE-MESSAGE.txt');
     }
-    $('fstatus').textContent = 'أُرسل ' + sent + ' من ' + accounts.length + ' منشور. الحالة تتحدث تلقائيًا.';
-  } catch (e) {
-    $('fstatus').textContent = e.message + ' لم يُنشر شيء جديد بعد هذا الخطأ.';
-  } finally {
-    publishBusy = false;
-    renderPublishPanel(prod, $('fpublish'));
-    renderFactoryList();
+  });
+  copyBtn.disabled = !kit;
+  actions.append(zipBtn, copyBtn);
+  if (kit) {
+    actions.append(button('تحميل الفيديو فقط', () => downloadAsset(prod.render.assetId, kitFiles(prod).video)));
+    if (prod.brief.format === 'long' && prod.thumbnail?.finalAssetId) actions.append(button('تحميل الصورة المصغرة', () => downloadAsset(prod.thumbnail.finalAssetId, kitFiles(prod).thumbnail)));
   }
-  pollPosts(prod, 12);
-}
-
-async function pollPosts(prod, rounds) {
-  for (let i = 0; i < rounds; i++) {
-    const pending = prod.posts.filter((p) => p.id && p.status === 'in-progress');
-    if (!pending.length) return;
-    if (i) await sleep(12_000);
-    for (const post of pending) {
-      try {
-        const r = await fetch('/api/publish/status?id=' + encodeURIComponent(post.id), { cache: 'no-store' });
-        const data = await r.json();
-        if (!r.ok) continue;
-        post.status = data.status;
-        post.publicUrl = data.publicUrl;
-        post.scheduledTime = data.scheduledTime || post.scheduledTime;
-        post.errorMessage = data.errorMessage;
-      } catch { /* try again next round */ }
-    }
-    touchProduction(prod);
-    save();
-    if (currentProductionId === prod.id) renderPublishPanel(prod, $('fpublish'));
-  }
+  details.append(actions);
+  if (prod.render.size > 299 * 1048576) details.append(node('p', 'الفيديو أكبر من 299 MB: أرفقه لـ Claude كملف (وليس رابطًا).', 'hint'));
+  box.append(details);
+  renderPublishedLinks(prod, box);
+  renderPostHistory(prod, box);
 }

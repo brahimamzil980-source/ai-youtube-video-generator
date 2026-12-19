@@ -1,7 +1,9 @@
 // API keys entered in Settings. Keys go to the server once and never come back:
 // the page only ever sees their source and last 4 characters.
 
-const KEY_LABELS = { openai: 'OpenAI', anthropic: 'Claude', youtube: 'YouTube Data API', blotato: 'Blotato' };
+const KEY_LABELS = { openai: 'OpenAI', anthropic: 'Claude', youtube: 'YouTube Data API' };
+// Providers the app no longer uses: a key saved earlier can only be deleted.
+const LEGACY_KEY_LABELS = { blotato: 'Blotato' };
 let keyStorage = false;
 // Keeps '••••ABCD' left-to-right inside Arabic text.
 const masked = (last4) => '\u2066••••' + last4 + '\u2069';
@@ -28,6 +30,22 @@ async function refreshKeys() {
     $('key-' + provider + '-input').disabled = !keyStorage;
     $('key-' + provider + '-delete').disabled = !keyStorage || !['stored', 'broken'].includes(info?.source);
     $('key-' + provider + '-test').disabled = !info?.source || info.source === 'broken';
+  }
+  const legacy = $('keylegacy');
+  legacy.replaceChildren();
+  for (const provider of data?.legacy || []) {
+    const row = node('p', 'مفتاح ' + (LEGACY_KEY_LABELS[provider] || provider) + ' القديم ما زال محفوظًا ولم يعد مستعملًا (النشر صار عبر vidIQ). ', 'hint');
+    row.append(button('حذف المفتاح القديم', async () => {
+      if (!confirm('حذف مفتاح ' + (LEGACY_KEY_LABELS[provider] || provider) + ' القديم من التخزين؟')) return;
+      try {
+        await keyRequest(provider, 'DELETE');
+        toast('تم حذف المفتاح القديم');
+      } catch (e) {
+        toast(e.message);
+      }
+      await refreshKeys();
+    }));
+    legacy.append(row);
   }
 }
 

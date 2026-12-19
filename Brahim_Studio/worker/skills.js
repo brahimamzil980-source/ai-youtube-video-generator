@@ -48,7 +48,7 @@ Universal rules:
 function formatRules(brief) {
   return brief.format === 'short'
     ? 'Format: vertical 9:16 short video (YouTube Shorts / TikTok / Reels). It is judged on not being swiped away: frame one must stop the scroll, most viewers watch on mute, pacing is relentless, and the ending loops back to the start.'
-    : 'Format: horizontal 16:9 YouTube long-form video. It is judged on the click (title + thumbnail) and then on retention: the first 30 seconds pay off the promise, a re-hook every 60-90 seconds, no padding, and the ending points to the next video.';
+    : 'Format: horizontal 16:9 YouTube long-form animated story video. It is judged on the click (title + thumbnail) and then on retention: the first 30 seconds pay off the promise, a re-hook every 60-90 seconds, clear chapters, no padding (length must come from substance), and the ending points to the next video.';
 }
 
 function briefText(brief, brandStyle) {
@@ -64,7 +64,14 @@ function briefText(brief, brandStyle) {
     'Platforms: ' + brief.platforms.map((p) => FACTORY_PLATFORMS[p]).join(', ') + '.',
     'Main goal: ' + FACTORY_GOALS[brief.goal] + '.',
     brief.audience ? 'Audience: ' + brief.audience : 'Audience: infer the most likely viewer from the idea and brand.',
-  ].join('\n');
+    learningsText(brief),
+  ].filter(Boolean).join('\n');
+}
+
+// What the channel's own published videos taught (written by the "learn" skill or pasted
+// by the owner). Applied as guidance, never as facts to state in the video.
+function learningsText(brief) {
+  return brief.learnings ? 'CHANNEL LEARNINGS from the performance of this channel\'s own published videos (apply them; never quote them as facts in the video):\n' + brief.learnings : '';
 }
 
 // ---- Small sanitizers -------------------------------------------------------
@@ -104,6 +111,17 @@ function chapters(v, duration) {
   if (duration && duration - out[out.length - 1].at < 10) return [];
   const fmt = (s) => (s >= 3600 ? Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') : Math.floor(s / 60)) + ':' + String(s % 60).padStart(2, '0');
   return out.map((c) => ({ time: fmt(c.at), label: c.label }));
+}
+
+// The end-of-video question. When the model forgot to put it in the last scene's
+// narration, it is appended there, so the voice always asks it.
+function engagementOf(e, scenes) {
+  const question = str(e?.question, 200);
+  if (!question) return null;
+  const last = scenes[scenes.length - 1];
+  const norm = (t) => t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  if (last && !norm(last.narration).includes(norm(question))) last.narration = (last.narration + ' ' + question).slice(0, 3000);
+  return { question, onScreen: str(e?.onScreen, 90) || question.slice(0, 90), pinnedComment: str(e?.pinnedComment, 500) };
 }
 
 // ---- Skills -----------------------------------------------------------------
@@ -149,18 +167,19 @@ Rules:
   },
 
   script: {
-    maxTokens: 16000,
-    instructions: (brief) => `SKILL: view-earning script (short-form WATCH framework, Shorts retention ladder, long-form CHAIN, script for the ear, storyboard).
-Return {"title","primaryKeyword","hook":{"spoken","onScreenText","visual"},"scenes":[{"seconds","visual","onScreenText","narration","imagePrompt","motionPrompt"}],"loop","cta","voiceDirection"}
+    maxTokens: (brief) => (brief.format === 'long' ? 28000 : 16000),
+    instructions: (brief) => `SKILL: view-earning script (short-form WATCH framework, Shorts retention ladder, long-form CHAIN, script for the ear, storyboard, engagement prompt).
+Return {"title","primaryKeyword","hook":{"spoken","onScreenText","visual"},"scenes":[{"seconds","visual","onScreenText","narration","imagePrompt","motionPrompt"}],"loop","cta","engagement":{"question","onScreen","pinnedComment"},"voiceDirection"}
 Craft rules:
 1. Scene 1 IS the hook: its narration opens with the chosen hook line inside the first 1-3 seconds, its image is the most striking frame (mid-action, visible stakes) and its onScreenText states the hook in at most 7 words. No greeting, no intro, no "in this video", no channel name.
 2. A bridge sentence right after the hook carries the curiosity into the body. Open one loop early and close it at the payoff.
 3. One idea only. Each scene escalates: higher stakes, a new reveal or a turn. Cut every line that does not grab, teach or advance.
-4. Each scene is a distinct shot (new framing, place or action). ${brief.format === 'short' ? 'Short format: scenes of 3-8 seconds.' : 'Long format: scenes of 10-40 seconds, and a re-hook (a new question or stake) at least every 60-90 seconds.'}
+4. Each scene is a distinct shot (new framing, place or action). ${brief.format === 'short' ? 'Short format: scenes of 3-8 seconds.' : 'Long format: scenes of 15-45 seconds (the editor cuts each into several camera moves), grouped into 4-7 clear chapters, and a re-hook (a new question or stake) at least every 60-90 seconds. Write the full length with real substance: examples, a twist, a counter-example, a practical takeaway. Never pad or repeat.'}
 5. Mute-first: each scene's "onScreenText" (at most 8 words, narration language) carries the story without sound and complements the narration instead of repeating it word for word.
 6. Narration is written for the ear: short sentences, contractions, conversational rhythm, concrete details, numbers written as they are spoken. About 2.5 words per second (Arabic about 2.2). No stage directions inside narration.
 7. The payoff delivers exactly what the hook promised.
 8. The last scene lands the payoff and ONE CTA of about 2 seconds tied to value (save it, follow for part 2, watch the next story); never "like and subscribe". ${brief.format === 'short' ? 'The final line loops back to the first frame so a rewatch feels intentional; describe the device in "loop".' : 'End by pointing to a next video to extend the session; describe it in "loop".'}
+8b. ENGAGEMENT (always): "engagement.question" is ONE specific question about THIS story that a viewer can answer in a word, a number or a quick choice, and that invites a personal answer or a friendly debate (for example "Would you have paid the $6 fee, yes or no?" or "What's the smallest purchase you still regret?"), or a share prompt naming who to send it to ("Send this to the friend who always says it's only five dollars"). At most 16 words, narration language. No "like and subscribe", no "let me know your thoughts". It is spoken in the last scene: ${brief.format === 'short' ? 'as the second-to-last sentence, right before the final loop line' : 'right after the payoff, before the next-video pointer'}; the last scene's narration MUST contain it word for word. "engagement.onScreen": the question for the end card, at most 9 words. "engagement.pinnedComment": a first comment to pin that repeats the question with two example answers to make replying easy.
 9. "seconds": integer seconds per scene; the total must be within 10% of the target duration.
 10. "imagePrompt" (English): one self-contained still frame — setting, characters with their fixed appearance (repeat the character description in every scene), action, expressions, meaningful objects, composition and camera framing for ${brief.format === 'short' ? 'a vertical 9:16' : 'a horizontal 16:9'} frame, in the brand's visual style. Never visually empty. No text, letters, logos, real people or trademarks in the image.
 11. "motionPrompt" (English): one or two sentences of subtle motion and camera movement to animate that frame.
@@ -194,6 +213,7 @@ Craft rules:
         scenes,
         loop: str(o?.loop, 500),
         cta: str(o?.cta, 300),
+        engagement: engagementOf(o?.engagement, scenes),
         voiceDirection: str(o?.voiceDirection, 400),
       };
     },
@@ -255,12 +275,14 @@ Rules:
 - LinkedIn: a hook line of at most 140 characters, a whitespace-heavy insight post of 600-1200 characters, a genuine question as CTA, 3-5 hashtags.
 - Hashtags: relevant niche or mid-size tags, each starting with #, no spaces.
 - "disclosure": a short note to turn on each platform's AI-generated / altered-content label (the visuals and the voice are AI-generated).
+- Engagement: when an engagement question is given, every caption, the Shorts description and the YouTube description end with that question (adapted to the platform's register), and the YouTube "pinnedComment" asks it with two example answers. It replaces any other call to action in that text.
 - "postingNotes": up to 5 practical notes (pinned comment, link placement, cover choice). Never invent best-time-to-post statistics.
 - Titles and captions use the narration language; hashtags may add English tags when the niche searches in English.`,
     context: (ctx) => [
       'Working title: ' + ctx.title,
       ctx.hook ? 'Hook: ' + ctx.hook : '',
       ctx.primaryKeyword ? 'Suggested primary keyword: ' + ctx.primaryKeyword : '',
+      ctx.question ? 'Engagement question asked at the end of the video: ' + ctx.question : '',
       'Video duration: about ' + ctx.duration + ' seconds.',
       ctx.sceneStarts?.length ? 'Scene start times (seconds) with a short note: ' + ctx.sceneStarts.map((s) => s.at + 's ' + s.note).join(' | ') : '',
       'Full narration:\n' + ctx.narration,
@@ -353,6 +375,7 @@ Check strictly and honestly:
       'Platforms: ' + brief.platforms.map((p) => FACTORY_PLATFORMS[p]).join(', ') + '.',
       'Main goal: ' + FACTORY_GOALS[brief.goal] + '.',
       brief.audience ? 'Audience: ' + brief.audience : '',
+      learningsText(brief),
     ].filter(Boolean).join('\n'),
     instructions: () => `SKILL: channel research to video ideas (outlier analysis, competitor patterns, idea generation, hook-writer).
 Return {"summary","patterns":[{"pattern","evidence":[],"why"}],"ideas":[{"title","hook","angle","format","whyNow","basedOn":[],"score"}],"avoid":[]}
@@ -375,6 +398,61 @@ Rules:
       return { summary: str(o?.summary, 800), patterns, ideas, avoid: list(o?.avoid, 4).map((a) => str(a, 300)).filter(Boolean) };
     },
   },
+
+  clips: {
+    maxTokens: 8000,
+    instructions: () => `SKILL: long-form to Shorts clipping (captions-and-clipping, youtube-shorts, hook-writer).
+Return {"clips":[{"start","end","title","hook","caption","hashtags":[],"why"}]}
+You receive the timed transcript of a finished long video: one sentence per line as "start-end | sentence" (seconds).
+Rules:
+1. Pick exactly the requested number of moments that work ALONE as vertical Shorts/TikTok/Reels, without the rest of the video. Prefer the strongest, most surprising or most relatable moments, from different parts of the video. Never overlap.
+2. Each clip lasts 20 to 58 seconds. "start" is the start time of its first sentence, "end" the end time of its last sentence, copied from the transcript.
+3. The first sentence must hook on its own (a stake, a surprising claim, a sharp question), never a sentence that needs earlier context ("And then", "So", "That's why", a pronoun with no subject). The last sentence lands a payoff, not a cliffhanger into the next part.
+4. "hook": on-screen text for the first 2 seconds, at most 7 words, video language, true to the clip.
+5. "title": Shorts title, keyword first, at most 70 characters, video language.
+6. "caption": TikTok/Reels caption, at most 300 characters, video language: a native first line, then a pointer that the full story is on the channel, ending with a question that invites comments.
+7. "hashtags": 3 to 5 niche hashtags. "why": one sentence in simple Arabic: why this moment works alone.`,
+    context: (ctx) => ['Long video title: ' + ctx.title, 'Duration: ' + Math.round(ctx.duration) + ' seconds.', 'Number of clips: exactly ' + ctx.count + '.', ctx.question ? 'The long video asks viewers: ' + ctx.question : '', 'TRANSCRIPT\n' + ctx.transcript].filter(Boolean).join('\n'),
+    validate(o, brief, ctx) {
+      const clips = list(o?.clips, 6).map((c) => ({
+        start: Math.max(0, Math.round(Number(c?.start) * 100) / 100),
+        end: Math.min(ctx.duration, Math.round(Number(c?.end) * 100) / 100),
+        title: str(c?.title, 100), hook: str(c?.hook, 80), caption: str(c?.caption, 600), hashtags: hashtags(c?.hashtags, 5), why: str(c?.why, 300),
+      })).filter((c) => Number.isFinite(c.start) && Number.isFinite(c.end) && c.end - c.start >= 15 && c.end - c.start <= 60 && c.title)
+        .sort((a, b) => a.start - b.start);
+      const kept = [];
+      for (const c of clips) if (!kept.length || c.start >= kept[kept.length - 1].end) kept.push(c);
+      return kept.length ? { clips: kept.slice(0, ctx.count) } : null;
+    },
+  },
+
+  learn: {
+    maxTokens: 8000,
+    brief: (brief) => SKILLS.ideas.brief(brief),
+    instructions: () => `SKILL: channel performance review (analytics-and-reporting, experimentation, viral reverse-engineering).
+Return {"summary","working":[{"finding","evidence":[],"action"}],"notWorking":[{"finding","evidence":[],"action"}],"hookPatterns":[],"titlePatterns":[],"length":{"short","long"},"nextTests":[],"rules"}
+You receive the public numbers of THIS channel's own videos, one per line with a reference like M3: format, length, age, views, views per day, likes, comments, ratio to the channel median, title, and (when known) the hook and the end question.
+Rules:
+1. Use ONLY these numbers. Young videos (under 3 days) are not judged yet. With fewer than 3 comparable videos, say the evidence is thin instead of drawing a rule. Compare Shorts with Shorts and long videos with long videos.
+2. "summary": 2-3 sentences in simple Arabic. "working" and "notWorking": up to 4 findings each, in simple Arabic, with the M references as "evidence" and one concrete "action" each.
+3. "hookPatterns" and "titlePatterns": up to 4 each, English, the structures that beat the median (or "evidence thin").
+4. "length": simple Arabic advice for Shorts and long videos from the data only.
+5. "nextTests": up to 3 A/B ideas (one variable each), simple Arabic.
+6. "rules": English, at most 1200 characters, 4 to 8 short imperative bullet lines for the scriptwriter and the packager of the next videos (hooks, titles, topics, length, end question). They are applied to every future video, so only include what the data supports.
+7. Never invent numbers and never promise views.`,
+    context: (ctx) => ['MY VIDEOS\n' + ctx.videos, ctx.previous ? 'PREVIOUS RULES (update them, keep what still holds):\n' + ctx.previous : ''].filter(Boolean).join('\n\n'),
+    validate(o) {
+      const ref = (v) => list(v, 12).map((x) => str(x, 8)).filter((x) => /^M\d{1,3}$/.test(x));
+      const findings = (v) => list(v, 4).map((f) => ({ finding: str(f?.finding, 400), evidence: ref(f?.evidence), action: str(f?.action, 300) })).filter((f) => f.finding);
+      const rules = str(o?.rules, 1500);
+      if (!rules) return null;
+      return {
+        summary: str(o?.summary, 800), working: findings(o?.working), notWorking: findings(o?.notWorking),
+        hookPatterns: list(o?.hookPatterns, 4).map((x) => str(x, 200)).filter(Boolean), titlePatterns: list(o?.titlePatterns, 4).map((x) => str(x, 200)).filter(Boolean),
+        length: { short: str(o?.length?.short, 300), long: str(o?.length?.long, 300) }, nextTests: list(o?.nextTests, 3).map((x) => str(x, 300)).filter(Boolean), rules,
+      };
+    },
+  },
 };
 
 // ---- Request validation -----------------------------------------------------
@@ -388,11 +466,13 @@ function validBrief(b, brands) {
   if (!Object.hasOwn(FACTORY_LANGUAGES, b.language) || !Object.hasOwn(FACTORY_GOALS, b.goal)) return null;
   if (!platforms.length || platforms.some((p) => !Object.hasOwn(FACTORY_PLATFORMS, p))) return null;
   if (b.audience != null && (typeof b.audience !== 'string' || b.audience.length > 500)) return null;
+  if (b.learnings != null && (typeof b.learnings !== 'string' || b.learnings.length > 2500)) return null;
   const c = b.character;
   if (c != null && (typeof c?.name !== 'string' || !c.name.trim() || c.name.length > 100 || typeof c?.description !== 'string' || c.description.length > 2000)) return null;
   return {
     idea: b.idea.trim(), brand: b.brand, format: b.format, seconds, language: b.language, goal: b.goal, platforms,
     audience: typeof b.audience === 'string' ? b.audience.trim() : '', character: c ? { name: c.name.trim(), description: c.description.trim() } : null,
+    learnings: typeof b.learnings === 'string' ? b.learnings.trim() : '',
   };
 }
 
@@ -402,7 +482,7 @@ function validContext(skill, c, brief) {
   if (skill === 'angles') return {};
   if (skill === 'script') {
     const scenes = Number(ctx.scenes);
-    if (!Number.isInteger(scenes) || scenes < 2 || scenes > 16) return null;
+    if (!Number.isInteger(scenes) || scenes < 2 || scenes > 20) return null;
     const h = ctx.hook;
     const hook = h ? { spoken: s(h.spoken, 400), onScreenText: s(h.onScreenText ?? '', 100), visual: s(h.visual ?? '', 600) } : null;
     if (h && (!hook.spoken || hook.onScreenText == null || hook.visual == null)) return null;
@@ -422,11 +502,12 @@ function validContext(skill, c, brief) {
     const narration = s(ctx.narration, 20000);
     const hook = s(ctx.hook ?? '', 400);
     const primaryKeyword = s(ctx.primaryKeyword ?? '', 100);
+    const question = s(ctx.question ?? '', 200);
     const duration = Number(ctx.duration);
     const starts = Array.isArray(ctx.sceneStarts) ? ctx.sceneStarts : [];
-    if (!title || !narration || hook == null || primaryKeyword == null || !Number.isFinite(duration) || duration <= 0 || duration > 3600 || starts.length > 30) return null;
+    if (!title || !narration || hook == null || primaryKeyword == null || question == null || !Number.isFinite(duration) || duration <= 0 || duration > 3600 || starts.length > 30) return null;
     const sceneStarts = starts.map((x) => ({ at: Math.max(0, Math.round(Number(x?.at) || 0)), note: s(x?.note ?? '', 120) ?? '' }));
-    return { title, narration, hook, primaryKeyword, duration: Math.round(duration), sceneStarts };
+    return { title, narration, hook, primaryKeyword, question, duration: Math.round(duration), sceneStarts };
   }
   if (skill === 'review') {
     const pkg = s(ctx.package, 30000);
@@ -436,6 +517,20 @@ function validContext(skill, c, brief) {
     const signals = s(ctx.signals, 40000);
     const myChannel = s(ctx.myChannel ?? '', 8000);
     return signals && myChannel != null ? { signals, myChannel } : null;
+  }
+  if (skill === 'clips') {
+    const title = s(ctx.title, 300);
+    const transcript = s(ctx.transcript, 30000);
+    const question = s(ctx.question ?? '', 200);
+    const duration = Number(ctx.duration);
+    const count = Number(ctx.count ?? 3);
+    if (!title || !transcript || question == null || !Number.isFinite(duration) || duration < 60 || duration > 3600 || !Number.isInteger(count) || count < 1 || count > 4) return null;
+    return { title, transcript, question, duration, count };
+  }
+  if (skill === 'learn') {
+    const videos = s(ctx.videos, 30000);
+    const previous = s(ctx.previous ?? '', 3000);
+    return videos && previous != null ? { videos, previous } : null;
   }
   return null;
 }
@@ -451,7 +546,8 @@ async function runSkill(body, env, h) {
   const def = SKILLS[skill];
   const head = def.brief ? def.brief(brief) : briefText(brief, h.brandStyle[brief.brand]);
   const input = [head, def.context(ctx, brief), 'Return ONLY the JSON object.'].filter(Boolean).join('\n\n');
-  const result = await h.callTextModel(env, provider, HOUSE_RULES + '\n\n' + def.instructions(brief), input, def.maxTokens);
+  const maxTokens = typeof def.maxTokens === 'function' ? def.maxTokens(brief) : def.maxTokens;
+  const result = await h.callTextModel(env, provider, HOUSE_RULES + '\n\n' + def.instructions(brief), input, maxTokens);
   if (result instanceof Response) return result;
   const data = def.validate(h.extractJson(result.text), brief, ctx);
   if (!data) return h.fail('لم يرجع النموذج نتيجة صالحة لهذه الخطوة. أعد المحاولة أو جرّب المزوّد الآخر.', 502);

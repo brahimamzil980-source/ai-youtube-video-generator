@@ -90,7 +90,7 @@ function clipSeconds(sceneSeconds) {
 
 // Suggested scene count for a script, from the target length.
 function sceneCountFor(format, seconds) {
-  return format === 'short' ? Math.max(4, Math.min(10, Math.round(seconds / 5.5))) : Math.max(6, Math.min(16, Math.round(seconds / 35)));
+  return format === 'short' ? Math.max(4, Math.min(10, Math.round(seconds / 5.5))) : Math.max(6, Math.min(20, Math.round(seconds / 30)));
 }
 
 // ---- Platform checks ------------------------------------------------------------
@@ -107,12 +107,14 @@ function productionChecks(prod) {
     add('نص الشاشة في البداية', !!script.hook?.onScreenText || !!script.scenes[0]?.onScreenText, 'أغلب الناس يشاهدون بدون صوت: نص الشاشة يجب أن يحمل الخطاف.', true);
     const longText = script.scenes.filter((sc) => wordsOf(sc.onScreenText).length > 8).length;
     add('طول نص الشاشة', !longText, longText ? longText + ' مشهد فيه نص شاشة أطول من 8 كلمات.' : 'نصوص الشاشة قصيرة وواضحة.', true);
+    add('سؤال التفاعل في النهاية', !!script.engagement?.question, script.engagement?.question ? '«' + script.engagement.question + '»' : 'لا يوجد سؤال في آخر الفيديو: أعد كتابة السكريبت ليطلب تعليقًا أو مشاركة.', true);
   }
   const duration = prod.captions?.duration || prod.voice?.duration || 0;
   if (duration) {
     const target = brief.seconds;
     add('المدة', Math.abs(duration - target) <= target * 0.35, 'المدة الفعلية ' + clock(duration) + ' والمطلوبة ' + clock(target) + '.', true);
     if (brief.format === 'short') add('حد الفيديو القصير', duration <= SHORT_MAX_SECONDS, duration <= SHORT_MAX_SECONDS ? 'أقل من 3 دقائق (حد Shorts).' : 'أطول من 3 دقائق: لن يُعتبر Short في يوتيوب.');
+    else add('إعلانات منتصف الفيديو', duration >= 480, duration >= 480 ? 'أطول من 8 دقائق: يمكن تفعيل إعلانات منتصف الفيديو عند تفعيل الربح.' : 'أقل من 8 دقائق: لا إعلانات في منتصف الفيديو.', true);
   }
   const pk = prod.package?.platforms || {};
   const keyword = (prod.package?.primaryKeyword || script?.primaryKeyword || '').toLowerCase();

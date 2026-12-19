@@ -123,18 +123,7 @@ Skills run through `POST /api/skills/run {provider, skill, brief, context}`. The
 - ZIP export: script, hooks, images, videos, voice, SRT, thumbnail, per-platform texts, review and final video.
 - Productions sync as `kind: 'production'`. Thumbnails and renders sync as assets; files over 95 MB stay on the device.
 
-**3. Publishing (`public/js/049-publish.js`, server `worker/publish.js`, Blotato REST v2)**
-- Key: `BLOTATO_API_KEY`, as a hosting secret or saved in Settings, where the test lists the accounts.
-- Routes:
-  - `GET /api/publish/accounts`: accounts, with Facebook/LinkedIn pages and Pinterest boards.
-  - `POST /api/publish/upload`: raw MP4/WebM/JPEG/PNG bytes, or `{assetId}` of a synced R2 asset owned by the caller. The server presigns, then PUTs. Limit 90 MB.
-  - `POST /api/publish/post`: requires `confirm: true`.
-  - `GET /api/publish/status?id=`.
-- Every post sets the platform's AI-disclosure flag (`containsSyntheticMedia` / `isAiGenerated`).
-- YouTube privacy defaults to private on the server. In the UI the owner chooses. TikTok has no default privacy (TikTok's rule).
-- One `confirm()` lists every account, its privacy, and warnings: review not ready, codec not H.264.
-- The video is uploaded once and reused for every account. The thumbnail goes to YouTube long-form and is used as the Instagram cover.
-- Statuses are polled every 12 s. The post history keeps the links.
+**3. Publishing** — this first version posted through Blotato. On 19 December 2026 the owner chose vidIQ instead: Blotato was removed (see §0g).
 
 **Verified (mocks only):**
 - 70 tests (`npm test`). New: `channel.test.mjs` (20) and `timeline.test.mjs` (8). They cover:
@@ -155,9 +144,140 @@ Skills run through `POST /api/skills/run {provider, skill, brief, context}`. The
 Headless Chromium recorded **VP9/Opus inside MP4**. The app now stores the codec and warns before publishing to TikTok, Instagram or Facebook when it is not H.264. Safari and Chrome with proprietary codecs record H.264.
 
 **To activate:**
-1. Hosting secrets, or the Settings key cards: `OPENAI_API_KEY` (valid), `YOUTUBE_API_KEY` (Google Cloud → enable YouTube Data API v3 → API key), `BLOTATO_API_KEY` (renew the plan at my.blotato.com, link YouTube, TikTok, Instagram… there, copy the API key).
-2. `npm run build` and deploy `dist/` through the existing Sites workflow.
-3. Run one short production on the iPhone and publish it to YouTube as **private** first.
+Superseded by §0g «To activate».
+
+## 0g. Origins Drawn autopilot — 19 December 2026 (Claude, eighth session)
+
+What the owner asked for (18–19 December):
+- The channel is **Origins Drawn**: money psychology, in English, for a US audience. It publishes long videos and Shorts on YouTube, plus TikTok and Instagram (not Facebook yet).
+- Long videos are animation, about 9 minutes. vidIQ outliers in the niche ran 8:39–14:16, and 8:00+ allows mid-roll ads, so the default is 540 s (band 8:30–10:00).
+- Never ask which voice: always the same one.
+- Editing should look human-made. Music and sound effects must never hurt the voice.
+- Quality checks run before the final video, then his approval.
+- Every video ends with a question or a share prompt.
+- The channel learns from its own numbers. Each long video gives 3–4 Shorts that point back to it.
+- Publishing goes through **vidIQ**. Blotato is removed.
+- Everything must be easy, in one app.
+
+**Channel profile** «⚙️ ملف القناة» (`public/js/0458-channel.js`, `CHANNEL_DEFAULTS` and `normalizeChannel` in `01-core.js`, synced as `kind: 'channel'`)
+- Set once:
+  - brand, character, language;
+  - writer: Claude by default; the form falls back to the writer that has a key (`writerFor`);
+  - audience;
+  - the locked voice `ash` and its voice style;
+  - image quality;
+  - lengths: long 540 s, short 45 s;
+  - platforms;
+  - music mode, level, mood and library track;
+  - sound effects;
+  - captions in long videos;
+  - posting hour and time zone: 18:00 New York;
+  - Shorts per long video: 0–4, default 3;
+  - the learned rules.
+- The factory form and approved radar ideas take every default from it. The voice changes only there, after a confirmation.
+
+**Engagement question**
+- The `script` skill returns `engagement {question, onScreen, pinnedComment}`. The server adds the question to the last scene's narration when it is missing.
+- The `publish` skill ends captions and descriptions with it and writes the pinned comment.
+- The render shows an end card (the question and a share line) when the question is spoken.
+- The review and `productionChecks` check that it is there.
+
+**Mix step** «الموسيقى والمؤثرات» (`public/js/0456-mix.js`, pure DSP, runs in the browser)
+- Voice chain: high-pass at 80 Hz, −2 dB at 250 Hz, +2 dB presence, gentle compression.
+- Music bed: the library track or a generated ambient bed for the mood. It sits 20 LU under the voice (normal level), is ducked under speech and rises in pauses.
+- Sound effects: an impact on the hook, whooshes on scene changes, pops on labels, a riser into the end card.
+- Master: normalized to −14 LUFS (BS.1770 with gating), sample peaks at most −1.5 dBFS.
+- Formats:
+  - long videos: mono 32 kHz, with an 8 s clean tail for the YouTube end screen;
+  - Shorts: stereo 44.1 kHz.
+- Output: one WAV asset.
+- Checks: loudness within ±1 LU, peak at most −1 dBFS, voice at least 15 dB above the music during speech.
+
+**Music library** (in the profile)
+- Upload an MP3 or WAV of at most 30 MB. It is analysed for length, loudness, clipping and silence.
+- Record its source, licence, allowed platforms and attribution.
+- It can be used only after the owner confirms the right to use it on every platform of the channel. Changing the licence clears that confirmation.
+- The attribution is added to every published text.
+
+**Edit engine** (`0457-plan.js` `buildEditPlan`, `047-render.js` `renderComposition`)
+- Shots are cut on word and sentence starts: about 2.8 s in Shorts and 5.5 s in long videos.
+- Eight camera moves on each still. Varied transitions: fade, whip, zoom, dip and cut.
+- Overlays: paper-style labels, kinetic word captions (Shorts, and long videos when enabled), chapter lower-thirds, the end card, film grain and a vignette.
+- 9:16 reframing of 16:9 pictures over a blurred copy.
+- Bitrate keeps long renders under 270 MB and Shorts under 80 MB.
+
+**Quality check** step (`qualityChecks`)
+- File present, and the mix checks.
+- The render uses the master mix.
+- Resolution.
+- Codec: Instagram needs H.264, so another codec fails; YouTube and TikTok accept VP9, so it only warns. This covers where the Shorts will go too.
+- File size against vidIQ's 299 MB URL upload limit.
+- Duration against the audio, ±1.5 s.
+- Dropped frames (above 4% fails) and near-black frames.
+- Thumbnail, the AI review verdict, the platform checks, and dropped frames in the Shorts.
+
+**Approval** «موافقتك قبل النشر»
+- Allowed only when the QC has no failure and the Shorts are done.
+- It is tied to the exact render and Short files: a new render clears it.
+
+**Shorts from long videos** (step «مقاطع Shorts», skill `clips`)
+1. The timed transcript goes to the skill, which picks the strongest moments that stand alone.
+2. Each is snapped to whole sentences: 15–60 s, no overlap.
+3. Each is rendered 9:16, with its hook as a title card and an end card that points to the full video.
+
+**Learning loop** (radar «📈 أداء فيديوهاتي والدروس»)
+- `POST /api/youtube/videos {ids ≤50}` costs 1 unit. It reads the numbers of published videos: the links pasted under each production, plus «تحليل قناتي».
+- It refreshes when the radar opens, at most every 12 hours. Snapshots are kept on each production.
+- «استخراج الدروس» runs the skill `learn` and needs at least 3 videos. It writes `db.channel.learnings.rules` (≤1200 characters, editable in the profile).
+- Every new brief sends these rules to the idea, script and packaging skills.
+
+**Publishing through vidIQ** (`049-publish.js`; `buildVidiqKit` and `kitProblems` in `0457-plan.js`)
+- vidIQ has no API the app can call. The app builds a kit, and Claude publishes it with the owner's vidIQ connection.
+- After approval the owner chooses:
+  - platforms, which Shorts, and times (suggested 18:00 New York, one Short a day after the video);
+  - YouTube privacy, and the "altered or synthetic content" answer;
+  - TikTok privacy, comments, music-usage confirmation and AI label;
+  - Instagram AI label.
+- None of these owner choices is preselected, and the kit is blocked until they are made. Account ids are never written: Claude reads them from vidIQ.
+- The kit ZIP holds `vidiq-publish.json`, `CLAUDE-MESSAGE.txt`, `README.md`, the SRT, the video, the thumbnail and the Shorts.
+- Claude's procedure is in `.claude/skills/brahim-channel-workflow/SKILL.md` §7. Published links are pasted back under the production for the learning loop.
+- **Blotato removed:**
+  - `worker/publish.js` and `/api/publish/*` are deleted.
+  - A stored Blotato key is listed in Settings as legacy and can only be deleted (any other request returns 410).
+  - The old post history stays readable.
+
+**Verified with mocks**
+- 79 tests (`npm test`; new `plan.test.mjs` and `mix.test.mjs`). They cover:
+  - the edit plan, Shorts snapping, posting slots across the clock change, the kit and its blocking rules, the QC, the learning rows;
+  - BS.1770 (the −9.03 LUFS reference), the master at −14 LUFS with the music at least 15 dB under the voice, the WAV header, the licence checks;
+  - the legacy-key and `/api/youtube/videos` routes.
+- A Playwright run (430×932, real Worker and UI, OpenAI and YouTube mocked) covered:
+  1. A long production. Mix at −14.00 LUFS, voice 22.9 dB over the music, 10 effects. A 1920×1080 render using the master, then the QC.
+  2. One 1080×1920 Short, then approval.
+  3. The kit: the video to YouTube, the Short to YouTube and TikTok, with the chosen settings. Instagram is blocked for a VP9 file.
+  4. A pasted link, the performance numbers and the learned rules.
+  5. A Short from a radar idea: stereo 44.1 kHz at −14.00 LUFS, 1080×1920, then its kit.
+  6. The music library: upload, licence gate, then a library mix at −14.00 LUFS with the voice 22.8 dB above the music.
+
+**Not verified live**
+- Real model output, images, voice and Whisper: the OpenAI key here returns 401.
+- The YouTube API: no key.
+- Publishing a real kit with vidIQ.
+- Rendering in iPhone Safari.
+
+**To activate**
+1. Keys, as hosting secrets or in the Settings cards:
+   - `ANTHROPIC_API_KEY` for the writer. Without it, the app uses OpenAI for text.
+   - `OPENAI_API_KEY` for images, voice and Whisper.
+   - `YOUTUBE_API_KEY` for the radar and the numbers.
+2. `npm run build`, then deploy `dist/` through the existing Sites workflow.
+3. On the iPhone:
+   1. Check «⚙️ ملف القناة» once.
+   2. Approve an idea.
+   3. After the QC, press «موافق».
+   4. Choose YouTube «خاص» for the first video.
+   5. Download the kit.
+   6. In a Claude chat that has vidIQ, attach the files and paste the message.
 
 ## 1. Product intent and user context
 

@@ -12,6 +12,9 @@ const SYNC_SOURCES = {
   production: { list: () => db.productions, set: (l) => (db.productions = l), key: (x) => x.id },
   // One record; an untouched radar (never saved) is not uploaded.
   radar: { list: () => (db.radar.updatedAt ? [db.radar] : []), set: (l) => (db.radar = normalizeRadar(l.find((x) => x.id === 'radar'))), key: (x) => x.id },
+  // The channel profile: uploaded once it was edited.
+  channel: { list: () => (db.channel.updatedAt ? [db.channel] : []), set: (l) => (db.channel = normalizeChannel(l.find((x) => x.id === 'channel'))), key: (x) => x.id },
+  music: { list: () => db.music, set: (l) => (db.music = l.map(normalizeTrack).filter(Boolean)), key: (x) => x.id },
 };
 
 let syncBusy = false;
@@ -142,7 +145,10 @@ function referencedAssets() {
   for (const prod of db.productions) {
     for (const id of [prod.thumbnail?.baseAssetId, prod.thumbnail?.finalAssetId]) if (id) ids.push({ id, kind: 'image' });
     if (prod.render?.assetId) ids.push({ id: prod.render.assetId, kind: 'video' });
+    if (prod.mix?.assetId) ids.push({ id: prod.mix.assetId, kind: 'audio' });
+    for (const c of prod.clips || []) if (c.assetId) ids.push({ id: c.assetId, kind: 'video' });
   }
+  for (const t of db.music) ids.push({ id: t.assetId, kind: 'audio' });
   return ids;
 }
 

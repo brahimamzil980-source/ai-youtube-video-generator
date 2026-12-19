@@ -1,14 +1,13 @@
-// Channel workflow tests: skills engine, YouTube radar, transcription and Blotato
-// publishing. Every provider is mocked (global.fetch is replaced); nothing real is called.
+// Channel workflow tests: skills engine, YouTube radar and performance, transcription,
+// and the retired Blotato key. Publishing is done by Claude through vidIQ (no app API).
+// Every provider is mocked (global.fetch is replaced); nothing real is called.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import app, { _internals } from '../worker/index.js';
-import { buildTarget } from '../worker/publish.js';
 import { mockD1, mockR2 } from './mock-bindings.mjs';
 
 const origin = 'https://studio.example';
 const YT_KEY = 'AIzaTESTKEY000000000000000000000000000';
-const BLOTATO_KEY = 'blt_TESTKEY0000000000000000abcd';
 const call = (env, path, { method = 'GET', user = 'owner', body, headers = {} } = {}) => app.fetch(new Request(origin + path, {
   method,
   headers: { origin, 'oai-authenticated-user-id': user, ...(body !== undefined && !(body instanceof Uint8Array) ? { 'content-type': 'application/json' } : {}), ...headers },
@@ -29,16 +28,16 @@ const openaiJson = (obj) => Response.json({ output: [{ type: 'message', content:
 
 // ---- Status ---------------------------------------------------------------------
 
-test('status reports radar, publishing and transcription without exposing keys', async () => {
-  const raw = await (await call({ OPENAI_API_KEY: 'sk-secret', YOUTUBE_API_KEY: YT_KEY, BLOTATO_API_KEY: BLOTATO_KEY }, '/api/ai/status')).text();
-  assert(!raw.includes(YT_KEY) && !raw.includes(BLOTATO_KEY) && !raw.includes('sk-secret'));
+test('status reports radar, vidIQ publishing and transcription without exposing keys', async () => {
+  const raw = await (await call({ OPENAI_API_KEY: 'sk-secret', YOUTUBE_API_KEY: YT_KEY }, '/api/ai/status')).text();
+  assert(!raw.includes(YT_KEY) && !raw.includes('sk-secret'));
   const s = JSON.parse(raw);
   assert.equal(s.research.youtube.configured, true);
-  assert.equal(s.publish.configured, true);
+  assert.deepEqual(s.publish, { provider: 'vidIQ', via: 'claude' });
   assert.equal(s.media.transcribe.configured, true);
   const off = await (await call({}, '/api/ai/status')).json();
   assert.equal(off.research.youtube.configured, false);
-  assert.equal(off.publish.configured, false);
+  assert.equal(off.publish.provider, 'vidIQ');
 });
 
 // ---- Skills ---------------------------------------------------------------------
@@ -215,226 +214,78 @@ test('youtube search: filters, quota units and channel sizes', async () => {
   });
 });
 
-// ---- Publishing (Blotato) ------------------------------------------------------------
 
-const MP4 = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, ...new Array(500).fill(1)]);
-const okPost = { confirm: true, platform: 'youtube', accountId: '123', text: 'Description', mediaUrls: ['https://cdn.blotato.com/v.mp4'], isVideo: true, options: { title: 'Romans gargled urine', privacyStatus: 'public' } };
-
-test('publish: refuses without a key, without confirmation, and from other origins', async () => {
-  let called = false;
-  await withFetch(async () => { called = true; return Response.json({}); }, async () => {
-    assert.equal((await call({}, '/api/publish/accounts')).status, 503);
-    assert.equal((await post({}, '/api/publish/post', okPost)).status, 503);
-    const env = { BLOTATO_API_KEY: BLOTATO_KEY };
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, confirm: undefined })).status, 400);
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, confirm: 'yes' })).status, 400);
-    assert.equal((await post(env, '/api/publish/post', okPost, { user: '' })).status, 401);
-    assert.equal((await post(env, '/api/publish/post', okPost, { headers: { origin: 'https://evil.example' } })).status, 403);
-    assert.equal((await call(env, '/api/publish/upload', { method: 'POST', body: MP4, headers: { 'content-type': 'video/mp4', origin: 'https://evil.example' } })).status, 403);
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, platform: 'myspace' })).status, 400);
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, mediaUrls: [] })).status, 400);
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, mediaUrls: ['http://insecure.example/v.mp4'] })).status, 400);
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, platform: 'tiktok', options: {} })).status, 400);
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, platform: 'facebook', options: {} })).status, 400);
-    assert.equal((await post(env, '/api/publish/post', { ...okPost, scheduledTime: '2020-01-01T00:00:00Z' })).status, 400);
-  });
-  assert.equal(called, false);
-});
-
-test('publish: builds the Blotato post with AI disclosure and returns the submission id', async () => {
-  let sent;
+test('youtube videos: validates ids, needs a key, and maps the published videos', async () => {
+  const env = { YOUTUBE_API_KEY: YT_KEY };
+  assert.equal((await post(env, '/api/youtube/videos', { ids: [] })).status, 400);
+  assert.equal((await post(env, '/api/youtube/videos', { ids: ['bad id'] })).status, 400);
+  assert.equal((await post(env, '/api/youtube/videos', { ids: Array.from({ length: 51 }, (_, i) => 'abcdefghi' + String(i).padStart(2, '0')) })).status, 400);
+  assert.equal((await post({}, '/api/youtube/videos', { ids: ['abcdefghijk'] })).status, 503);
   await withFetch(async (url, init) => {
-    assert.equal(url, 'https://backend.blotato.com/v2/posts');
-    assert.equal(init.method, 'POST');
-    assert.equal(init.headers['blotato-api-key'], BLOTATO_KEY);
-    sent = JSON.parse(init.body);
-    return Response.json({ postSubmissionId: 'sub_123456' }, { status: 201 });
-  }, async () => {
-    const when = new Date(Date.now() + 3 * 3600_000).toISOString();
-    const r = await post({ BLOTATO_API_KEY: BLOTATO_KEY }, '/api/publish/post', { ...okPost, scheduledTime: when, options: { ...okPost.options, injected: 'x', thumbnailUrl: 'https://cdn.blotato.com/t.jpg' } });
-    assert.equal(r.status, 201);
-    const data = await r.json();
-    assert.equal(data.postSubmissionId, 'sub_123456');
-    assert.equal(data.scheduledTime, when);
-  });
-  assert.equal(sent.post.accountId, '123');
-  assert.deepEqual(sent.post.content, { text: 'Description', mediaUrls: ['https://cdn.blotato.com/v.mp4'], platform: 'youtube' });
-  assert.equal(sent.post.target.containsSyntheticMedia, true);
-  assert.equal(sent.post.target.privacyStatus, 'public');
-  assert.equal(sent.post.target.thumbnailUrl, 'https://cdn.blotato.com/t.jpg');
-  assert.equal(sent.post.target.injected, undefined);
-});
-
-test('publish: targets per platform', () => {
-  assert.equal(buildTarget('youtube', { title: 'T' }, true)[0].privacyStatus, 'private'); // safest default
-  assert.equal(buildTarget('youtube', {}, true)[0], null);
-  const tiktok = buildTarget('tiktok', { privacyLevel: 'SELF_ONLY', disabledDuet: true }, true)[0];
-  assert.equal(tiktok.isAiGenerated, true);
-  assert.equal(tiktok.disabledDuet, true);
-  assert.equal(buildTarget('tiktok', { privacyLevel: 'EVERYONE' }, true)[0], null);
-  assert.deepEqual(buildTarget('instagram', {}, true)[0], { targetType: 'instagram', isAiGenerated: true, mediaType: 'reel', shareToFeed: true });
-  assert.equal(buildTarget('instagram', { mediaType: 'story' }, true)[0].shareToFeed, undefined);
-  assert.equal(buildTarget('facebook', { pageId: '99' }, true)[0].mediaType, 'reel');
-  assert.equal(buildTarget('pinterest', {}, false)[0], null);
-  assert.deepEqual(buildTarget('twitter', { anything: 1 }, true)[0], { targetType: 'twitter' });
-});
-
-test('publish: Blotato errors are explained and the key never leaks', async () => {
-  await withFetch(async () => Response.json({ message: 'Invalid API key ' + BLOTATO_KEY }, { status: 401 }), async () => {
-    const r = await post({ BLOTATO_API_KEY: BLOTATO_KEY }, '/api/publish/post', okPost);
-    assert.equal(r.status, 502);
-    const text = await r.text();
-    assert(!text.includes(BLOTATO_KEY));
-    assert.match(text, /my\.blotato\.com/);
-  });
-  await withFetch(async () => Response.json({ message: 'slow down' }, { status: 429 }), async () => {
-    assert.equal((await post({ BLOTATO_API_KEY: BLOTATO_KEY }, '/api/publish/post', okPost)).status, 429);
-  });
-  await withFetch(async () => Response.json({ weird: true }, { status: 201 }), async () => {
-    assert.equal((await post({ BLOTATO_API_KEY: BLOTATO_KEY }, '/api/publish/post', okPost)).status, 502);
-  });
-});
-
-test('publish accounts: lists supported accounts with pages and boards', async () => {
-  await withFetch(async (url) => {
+    assert.equal(init.headers['x-goog-api-key'], YT_KEY);
     const u = new URL(url);
-    if (u.pathname === '/v2/users/me/accounts') return Response.json({ items: [
-      { id: 1, platform: 'youtube', fullname: 'Origins Drawn', username: 'originsdrawn' },
-      { id: 2, platform: 'facebook', fullname: 'Brahim' },
-      { id: 3, platform: 'pinterest', username: 'pins' },
-      { id: 4, platform: 'myspace', username: 'old' },
-      { id: 'bad id', platform: 'tiktok' },
-    ] });
-    if (u.pathname === '/v2/users/me/accounts/1/subaccounts') return Response.json({ items: [] });
-    if (u.pathname === '/v2/users/me/accounts/2/subaccounts') return Response.json({ items: [{ id: '777', name: 'Origins Page' }] });
-    if (u.pathname === '/v2/social/pinterest/boards') { assert.equal(u.searchParams.get('accountId'), '3'); return Response.json({ items: [{ id: '55', name: 'History' }] }); }
-    throw Error('unexpected ' + url);
+    assert(u.pathname.endsWith('/videos'));
+    assert.equal(u.searchParams.get('id'), 'abcdefghijk,lmnopqrstuv');
+    return Response.json({ items: [ytVideo('abcdefghijk', 'PT9M2S', 12000), ytVideo('lmnopqrstuv', 'PT40S', 3000)] });
   }, async () => {
-    const r = await call({ BLOTATO_API_KEY: BLOTATO_KEY }, '/api/publish/accounts');
+    const r = await post(env, '/api/youtube/videos', { ids: ['abcdefghijk', 'lmnopqrstuv', 'abcdefghijk'] });
     assert.equal(r.status, 200);
-    const { accounts } = await r.json();
-    assert.deepEqual(accounts.map((a) => a.platform), ['youtube', 'facebook', 'pinterest']);
-    assert.deepEqual(accounts[1].pages, [{ id: '777', name: 'Origins Page' }]);
-    assert.deepEqual(accounts[2].boards, [{ id: '55', name: 'History' }]);
-  });
-});
-
-test('publish upload: raw bytes go through a presigned upload; wrong content is refused', async () => {
-  const env = { BLOTATO_API_KEY: BLOTATO_KEY };
-  const fake = new TextEncoder().encode('this is definitely not an mp4 file');
-  assert.equal((await call(env, '/api/publish/upload', { method: 'POST', body: fake, headers: { 'content-type': 'video/mp4' } })).status, 415);
-  assert.equal((await call(env, '/api/publish/upload', { method: 'POST', body: MP4, headers: { 'content-type': 'application/zip' } })).status, 415);
-  const seen = [];
-  await withFetch(async (url, init) => {
-    seen.push([init.method, url]);
-    if (url === 'https://backend.blotato.com/v2/media/uploads') {
-      assert.match(JSON.parse(init.body).filename, /^brahim-[0-9a-f-]+\.mp4$/);
-      return Response.json({ presignedUrl: 'https://storage.example/put?sig=1', publicUrl: 'https://cdn.blotato.com/v.mp4' }, { status: 201 });
-    }
-    if (url === 'https://storage.example/put?sig=1') {
-      assert.equal(init.headers['content-type'], 'video/mp4');
-      assert.equal(init.headers['blotato-api-key'], undefined); // the key goes only to Blotato's API
-      assert.equal(init.body.byteLength, MP4.byteLength);
-      return new Response(null, { status: 200 });
-    }
-    throw Error('unexpected ' + url);
-  }, async () => {
-    const r = await call(env, '/api/publish/upload', { method: 'POST', body: MP4, headers: { 'content-type': 'video/mp4' } });
-    assert.equal(r.status, 201);
-    assert.deepEqual(await r.json(), { url: 'https://cdn.blotato.com/v.mp4', bytes: MP4.byteLength, mime: 'video/mp4' });
-  });
-  assert.deepEqual(seen.map((s) => s[0]), ['POST', 'PUT']);
-});
-
-test('publish upload: a synced asset is read from the owner\'s cloud storage only', async () => {
-  const ID = '0b6f2f3e-1c2d-4e5f-8a9b-0c1d2e3f4a5b';
-  const env = { BLOTATO_API_KEY: BLOTATO_KEY, DB: mockD1(), MEDIA: mockR2() };
-  assert.equal((await post(env, '/api/publish/upload', { assetId: ID })).status, 409);
-  assert.equal((await post(env, '/api/publish/upload', { assetId: '../etc' })).status, 400);
-  const put = await call(env, '/api/assets/' + ID, { method: 'PUT', body: MP4, headers: { 'content-type': 'video/mp4', 'x-brahim-asset-kind': 'video' } });
-  assert.equal(put.status, 201);
-  assert.equal((await post(env, '/api/publish/upload', { assetId: ID }, { user: 'someone-else' })).status, 409);
-  let uploaded = 0;
-  await withFetch(async (url, init) => {
-    if (url.endsWith('/media/uploads')) return Response.json({ presignedUrl: 'https://storage.example/p', publicUrl: 'https://cdn.blotato.com/a.mp4' }, { status: 201 });
-    uploaded = init.body.byteLength;
-    return new Response(null, { status: 200 });
-  }, async () => {
-    const r = await post(env, '/api/publish/upload', { assetId: ID });
-    assert.equal(r.status, 201);
-    assert.equal((await r.json()).url, 'https://cdn.blotato.com/a.mp4');
-  });
-  assert.equal(uploaded, MP4.byteLength);
-});
-
-test('publish status: normalized and validated', async () => {
-  const env = { BLOTATO_API_KEY: BLOTATO_KEY };
-  assert.equal((await call(env, '/api/publish/status?id=../x')).status, 400);
-  await withFetch(async (url) => {
-    assert.equal(url, 'https://backend.blotato.com/v2/posts/sub_123456');
-    return Response.json({ status: 'published', publicUrl: 'https://youtube.com/shorts/abc', scheduledTime: null });
-  }, async () => {
-    const data = await (await call(env, '/api/publish/status?id=sub_123456')).json();
-    assert.equal(data.status, 'published');
-    assert.equal(data.publicUrl, 'https://youtube.com/shorts/abc');
-    assert.equal(data.errorMessage, null);
-  });
-  await withFetch(async () => Response.json({ status: 'failed', errorMessage: 'TikTok rejected the video', publicUrl: 'javascript:alert(1)' }), async () => {
-    const data = await (await call(env, '/api/publish/status?id=sub_123456')).json();
-    assert.equal(data.status, 'failed');
-    assert.equal(data.publicUrl, null);
-    assert.match(data.errorMessage, /TikTok rejected/);
+    const data = await r.json();
+    assert.equal(data.units, 1);
+    assert.deepEqual(data.videos.map((v) => [v.id, v.views, v.seconds, v.short]), [['abcdefghijk', 12000, 542, false], ['lmnopqrstuv', 3000, 40, true]]);
+    assert(data.fetchedAt);
   });
 });
 
 // ---- Keys saved in the app -------------------------------------------------------------
 
-test('YouTube and Blotato keys can be saved in the app and enable their features', async () => {
+test('a YouTube key can be saved in the app and enables the radar', async () => {
   const env = { DB: mockD1(), MEDIA: mockR2() };
   const save = (provider, key) => call(env, '/api/keys/' + provider, { method: 'PUT', body: { key } });
   assert.equal((await save('youtube', 'not-a-google-key')).status, 400);
   assert.equal((await save('youtube', YT_KEY)).status, 200);
-  assert.equal((await save('blotato', 'short')).status, 400);
-  assert.equal((await save('blotato', BLOTATO_KEY)).status, 200);
   const summaryRaw = await (await call(env, '/api/keys')).text();
-  assert(!summaryRaw.includes(YT_KEY) && !summaryRaw.includes(BLOTATO_KEY));
+  assert(!summaryRaw.includes(YT_KEY));
+  assert.deepEqual(JSON.parse(summaryRaw).legacy, []);
   const status = await (await call(env, '/api/ai/status')).json();
   assert.equal(status.research.youtube.configured, true);
-  assert.equal(status.publish.configured, true);
-  await withFetch(async (url, init) => {
-    assert.equal(init.headers['blotato-api-key'], BLOTATO_KEY);
-    return Response.json({ items: [] });
-  }, async () => {
-    assert.equal((await call(env, '/api/publish/accounts')).status, 200);
+});
+
+test('a stored Blotato key is listed as legacy, cannot be saved or tested, and can be deleted', async () => {
+  const env = { DB: mockD1(), MEDIA: mockR2() };
+  await call(env, '/api/keys'); // creates the table
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('brahim-studio:owner'));
+  const owner = [...new Uint8Array(digest)].slice(0, 16).map((b) => b.toString(16).padStart(2, '0')).join('');
+  await env.DB.prepare('INSERT INTO provider_keys (owner, provider, iv, data, last4, updated_at) VALUES (?, ?, ?, ?, ?, ?)').bind(owner, 'blotato', 'AAAAAAAAAAAAAAAA', 'AAAA', 'abcd', 1).run();
+  assert.deepEqual((await (await call(env, '/api/keys')).json()).legacy, ['blotato']);
+  let called = false;
+  await withFetch(async () => { called = true; return Response.json({}); }, async () => {
+    assert.equal((await call(env, '/api/keys/blotato', { method: 'PUT', body: { key: 'blt_TESTKEY0000000000000000abcd' } })).status, 410);
+    assert.equal((await call(env, '/api/keys/blotato/test', { method: 'POST' })).status, 410);
   });
+  assert.equal(called, false);
+  assert.equal((await call(env, '/api/keys/blotato', { method: 'DELETE', headers: { origin: 'https://evil.example' } })).status, 403);
+  const del = await call(env, '/api/keys/blotato', { method: 'DELETE' });
+  assert.equal(del.status, 200);
+  assert.deepEqual((await (await call(env, '/api/keys')).json()).legacy, []);
+  // Old publishing routes are gone.
+  assert.equal((await call(env, '/api/publish/accounts')).status, 404);
 });
 
 // ---- Sync of the new records ----------------------------------------------------------
 
-test('sync accepts productions, the radar record and WebM renders', async () => {
+test('sync accepts productions, the radar, the channel profile, music tracks and WebM renders', async () => {
   const env = { DB: mockD1(), MEDIA: mockR2() };
   const r = await (await post(env, '/api/sync/push', { records: [
     { kind: 'production', id: 'p1', data: { id: 'p1', title: 'x', brief: { idea: 'y' }, posts: [] }, updatedAt: 1000 },
     { kind: 'radar', id: 'radar', data: { id: 'radar', niche: 'history', competitors: [] }, updatedAt: 1000 },
+    { kind: 'channel', id: 'channel', data: { id: 'channel', brand: 'Origins Drawn', voice: 'ash' }, updatedAt: 1000 },
+    { kind: 'music', id: 'm1', data: { id: 'm1', name: 'Calm bed', license: 'owned' }, updatedAt: 1000 },
   ] })).json();
-  assert.deepEqual(r.results.map((x) => x.status), ['ok', 'ok']);
+  assert.deepEqual(r.results.map((x) => x.status), ['ok', 'ok', 'ok', 'ok']);
   const pulled = await (await call(env, '/api/sync/pull?since=0')).json();
-  assert.deepEqual(pulled.records.map((x) => x.kind).sort(), ['production', 'radar']);
+  assert.deepEqual(pulled.records.map((x) => x.kind).sort(), ['channel', 'music', 'production', 'radar']);
   const WEBM = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, ...new Array(300).fill(2)]);
   const put = await call(env, '/api/assets/0b6f2f3e-1c2d-4e5f-8a9b-0c1d2e3f4a5c', { method: 'PUT', body: WEBM, headers: { 'content-type': 'video/webm', 'x-brahim-asset-kind': 'video' } });
   assert.equal(put.status, 201);
-});
-
-test('a rejected Blotato key test never echoes the key back', async () => {
-  const env = { DB: mockD1(), MEDIA: mockR2() };
-  assert.equal((await call(env, '/api/keys/blotato', { method: 'PUT', body: { key: BLOTATO_KEY } })).status, 200);
-  await withFetch(async (url, init) => {
-    assert.equal(url, 'https://backend.blotato.com/v2/users/me/accounts');
-    return Response.json({ message: 'Unknown key ' + init.headers['blotato-api-key'] }, { status: 401 });
-  }, async () => {
-    const r = await call(env, '/api/keys/blotato/test', { method: 'POST' });
-    const text = await r.text();
-    assert.equal(JSON.parse(text).ok, false);
-    assert(!text.includes(BLOTATO_KEY));
-  });
 });

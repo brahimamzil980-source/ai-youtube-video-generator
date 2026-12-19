@@ -103,6 +103,7 @@ audio{width:100%;margin-top:12px}
 .finalvideo video{width:100%;max-height:560px;background:#000;border-radius:10px;display:block}
 .checks div{display:flex;gap:8px;border-bottom:1px solid #262e38;padding:6px 0;font-size:14px}
 .checks .pass{color:#b5f36c}.checks .warn{color:#f3c36c}.checks .fail{color:#f39a8c}
+.clipvideo{display:block;width:100%;max-width:300px;max-height:540px;margin:10px auto;background:#000;border-radius:10px}
 .vrow{display:grid;grid-template-columns:104px 1fr;gap:10px;align-items:center;border-bottom:1px solid #262e38;padding:8px 0}
 .vrow img{width:104px;height:58px;object-fit:cover;border-radius:6px;background:#0d1014}
 .vrow a{color:#edf1f4;text-decoration:none}
@@ -155,7 +156,8 @@ audio{width:100%;margin-top:12px}
 
   <section id="factory">
     <h1>فكرة واحدة. فيديو جاهز للنشر.</h1>
-    <p>اكتب الفكرة (أو وافق على فكرة من «رادار القناة»)، والمصنع يدير الباقي: خطاف قوي، سكريبت يحافظ على المشاهدة، صور، تحريك، تعليق صوتي، ترجمة مكتوبة على الفيديو، صورة مصغرة، عناوين ووصف وهاشتاغات لكل منصة، مراجعة قبل النشر، فيديو نهائي، ثم النشر على حساباتك.</p>
+    <p>وافق على فكرة من «رادار القناة» (أو اكتبها)، والمصنع يدير الباقي: خطاف، سكريبت بسؤال تفاعل في النهاية، صور، تعليق صوتي بنفس الصوت دائمًا، موسيقى ومؤثرات بميكساج احترافي، مونتاج بلقطات وانتقالات، صورة مصغرة، عناوين ووصف، فحص جودة، مقاطع Shorts من الفيديو الطويل، ثم موافقتك، ثم النشر عبر vidIQ.</p>
+    <details id="fchannel" class="card"><summary>⚙️ ملف القناة (يُضبط مرة واحدة)</summary><div id="fchannelbody"></div></details>
     <div class="layout">
       <div class="panel">
         <div class="eyebrow">CONTENT FACTORY / 00</div>
@@ -181,10 +183,9 @@ audio{width:100%;margin-top:12px}
           <div><label for="fprovider">الكاتب</label><select id="fprovider"><option value="openai">OpenAI</option><option value="anthropic">Claude</option></select></div>
           <div><label for="fquality">جودة الصور</label><select id="fquality"><option value="low">منخفضة (أرخص)</option><option value="medium" selected>متوسطة</option><option value="high">عالية</option></select></div>
         </div>
-        <div class="row">
-          <div><label for="fvoice">صوت التعليق</label><select id="fvoice"></select></div>
-          <div><label for="ftranscribe">توقيت الترجمة</label><select id="ftranscribe"><option value="whisper">دقيق (تفريغ الصوت، تكلفة صغيرة)</option><option value="estimate">تقديري (مجاني)</option></select></div>
-        </div>
+        <label for="ftranscribe">توقيت الترجمة والمونتاج</label>
+        <select id="ftranscribe"><option value="whisper">دقيق (تفريغ الصوت، تكلفة صغيرة)</option><option value="estimate">تقديري (مجاني)</option></select>
+        <p id="fvoicenote" class="hint"></p>
         <label class="chip"><input type="checkbox" id="fanimate"> تحريك المشاهد بالفيديو (أغلى بكثير من الصور)</label>
         <div class="actions">
           <button id="ffull" class="primary">⚡ إنتاج كامل</button>
@@ -193,7 +194,7 @@ audio{width:100%;margin-top:12px}
         </div>
         <progress id="fprogress" class="hidden" value="0" max="1"></progress>
         <p id="fstatus" class="hint" role="status" aria-live="polite"></p>
-        <p class="hint">«إنتاج كامل» يطلب تأكيدًا واحدًا يعرض كل العمليات المدفوعة، ثم ينفذ الخطوات بالترتيب ويحفظ كل نتيجة فور وصولها. النشر خطوة منفصلة تحتاج ضغطك وتأكيدك.</p>
+        <p class="hint">«إنتاج كامل» يطلب تأكيدًا واحدًا يعرض كل العمليات المدفوعة، ثم ينفذ الخطوات بالترتيب حتى فحص الجودة ويحفظ كل نتيجة فور وصولها. بعدها تشاهد الفيديو وتوافق عليه، ثم تنشره عبر vidIQ.</p>
         <h3>إنتاجاتك</h3>
         <div id="flist"></div>
       </div>
@@ -209,7 +210,11 @@ audio{width:100%;margin-top:12px}
           <div id="fthumb"></div>
           <div id="fpackage"></div>
           <div id="freview"></div>
+          <div id="fmix"></div>
           <div id="ffinal"></div>
+          <div id="fqc"></div>
+          <div id="fclips"></div>
+          <div id="fapprove"></div>
           <div id="fpublish"></div>
           <div class="actions">
             <button id="fzip" class="secondary">تحميل الحزمة كاملة (ZIP)</button>
@@ -264,6 +269,9 @@ audio{width:100%;margin-top:12px}
       <div class="panel">
         <h2>الأفكار المقترحة</h2>
         <div id="rideasview"><p class="hint">لا توجد أفكار بعد. اجمع البيانات ثم اضغط «اقترح أفكارًا».</p></div>
+        <h3>📈 أداء فيديوهاتي والدروس</h3>
+        <div class="actions"><button id="rperfrefresh" class="secondary">تحديث الأرقام (وحدة واحدة)</button><button id="rlearn" class="secondary">🧠 استخلاص الدروس</button></div>
+        <div id="rperfview"><p class="hint">بعد النشر، الصق روابط يوتيوب في الإنتاج (قسم «روابط النشر»)، أو حلّل قناتك هنا.</p></div>
         <h2>قناتي</h2>
         <div id="rmineview"><p class="hint">لم تُربط قناة بعد.</p></div>
         <h2>الأكثر نجاحًا عند المنافسين</h2>
@@ -507,14 +515,7 @@ audio{width:100%;margin-top:12px}
         <div class="actions"><button id="key-youtube-save" class="primary">حفظ المفتاح</button><button id="key-youtube-test" class="secondary">اختبار (وحدة واحدة)</button><button id="key-youtube-delete" class="secondary">حذف</button></div>
         <p class="hint">من Google Cloud Console: فعّل «YouTube Data API v3» ثم أنشئ API key. يقرأ البيانات العامة فقط، ولا ينشر شيئًا.</p>
       </div>
-      <div class="card keyrow">
-        <h3>Blotato (النشر على حساباتك)</h3>
-        <p id="key-blotato-status" class="hint" role="status">جارٍ التحقق…</p>
-        <label for="key-blotato-input">مفتاح Blotato API</label>
-        <input id="key-blotato-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" placeholder="blt_…">
-        <div class="actions"><button id="key-blotato-save" class="primary">حفظ المفتاح</button><button id="key-blotato-test" class="secondary">اختبار (قائمة الحسابات)</button><button id="key-blotato-delete" class="secondary">حذف</button></div>
-        <p class="hint">اربط حساباتك (YouTube، TikTok، Instagram، Facebook، X، LinkedIn…) داخل my.blotato.com أولًا، ثم انسخ مفتاح API من Settings. يحتاج اشتراك Blotato نشطًا.</p>
-      </div>
+      <div id="keylegacy"></div>
       <p class="hint">«اختبار» يطلب قائمة النماذج من المزوّد، وهو طلب مجاني. ضع حدًا شهريًا للإنفاق في لوحة OpenAI وAnthropic.</p>
       <h2>المزامنة بين الأجهزة</h2>
       <p id="syncstatus" class="hint" role="status" aria-live="polite">جارٍ التحقق…</p>

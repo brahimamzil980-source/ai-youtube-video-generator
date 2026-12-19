@@ -11,11 +11,10 @@
 // The build step prepends `const HTML` and `const APP_JS`; importing this file
 // directly (tests) only exercises the API routes.
 
-import { handleSync, syncStatus, ownerKey } from './sync.js';
+import { handleSync, syncStatus } from './sync.js';
 import { handleKeys, withStoredKeys, providerDetail } from './keys.js';
 import { runSkill } from './skills.js';
-import { youtubeChannel, youtubeSearch } from './youtube.js';
-import { publishAccounts, publishUpload, publishPost, publishStatus } from './publish.js';
+import { youtubeChannel, youtubeSearch, youtubeVideos } from './youtube.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -65,7 +64,7 @@ const MEDIA_BODY_LIMIT = 24_000_000;
 // Best-effort, per-instance spending guard. Worker instances do not share
 // memory, so this is NOT a hard budget: set a monthly budget/limit in the
 // provider dashboards as the real ceiling.
-const DEFAULT_RATE_LIMITS = { text: 30, image: 20, tts: 30, video: 10, stt: 20, yt: 60, publish: 30 }; // per 10 minutes
+const DEFAULT_RATE_LIMITS = { text: 30, image: 20, tts: 30, video: 10, stt: 20, yt: 60 }; // per 10 minutes
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 
 const OPENAI = 'https://api.openai.com/v1';
@@ -110,7 +109,6 @@ function rateLimits(env) {
     video: read('RATE_LIMIT_VIDEO', DEFAULT_RATE_LIMITS.video),
     stt: read('RATE_LIMIT_STT', DEFAULT_RATE_LIMITS.stt),
     yt: read('RATE_LIMIT_YT', DEFAULT_RATE_LIMITS.yt),
-    publish: read('RATE_LIMIT_PUBLISH', DEFAULT_RATE_LIMITS.publish),
   };
 }
 
@@ -129,7 +127,8 @@ function status(env) {
       transcribe: { configured: openai, provider: 'OpenAI', model: m.transcribe, maxBytes: STT_MAX_BYTES },
     },
     research: { youtube: { configured: !!env.YOUTUBE_API_KEY, provider: 'YouTube Data API v3', dailyQuota: 10000 } },
-    publish: { configured: !!env.BLOTATO_API_KEY, provider: 'Blotato' },
+    // Publishing goes through vidIQ from a Claude conversation (publish kit); the Worker never posts.
+    publish: { provider: 'vidIQ', via: 'claude' },
     sync: syncStatus(env),
     limits: { windowMinutes: RATE_WINDOW_MS / 60000, perWindow: rateLimits(env), scope: 'per-instance best effort' },
   };
@@ -538,7 +537,7 @@ const POST_ROUTES = {
   '/api/transcribe': { kind: 'stt', limit: MEDIA_BODY_LIMIT, handler: transcribeNarration },
   '/api/youtube/channel': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeChannel(body, env, { json, fail, providerDetail }) },
   '/api/youtube/search': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeSearch(body, env, { json, fail, providerDetail }) },
-  '/api/publish/post': { kind: 'publish', limit: TEXT_BODY_LIMIT, handler: (body, env) => publishPost(body, env, { json, fail }) },
+  '/api/youtube/videos': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeVideos(body, env, { json, fail, providerDetail }) },
 };
 
 async function handleApi(request, env, url) {
@@ -557,18 +556,6 @@ async function handleApi(request, env, url) {
     if (url.pathname === '/api/ai/status') return json(status(env));
     if (url.pathname === '/api/video/status') return videoStatus(url.searchParams.get('id'), env);
     if (url.pathname === '/api/video/content') return videoContent(url.searchParams.get('id'), env);
-    if (url.pathname === '/api/publish/accounts') return publishAccounts(env, { json, fail });
-    if (url.pathname === '/api/publish/status') return publishStatus(url.searchParams.get('id'), env, { json, fail });
-  }
-
-  // Media upload for publishing takes raw bytes (or JSON naming a synced asset), so it
-  // has its own content-type rule; the other checks match the JSON routes.
-  if (url.pathname === '/api/publish/upload') {
-    if (request.method !== 'POST') return fail('طريقة غير مسموحة.', 405);
-    if (request.headers.get('origin') !== url.origin) return fail('مصدر الطلب غير مسموح.', 403);
-    if (!claimRequestId(user, request.headers.get('x-brahim-request-id'))) return fail('هذا الطلب أُرسل من قبل. لم تتم إعادة إرساله.', 409);
-    if (!takeRateToken(user, 'publish', env)) return fail('وصلت إلى حد الطلبات المؤقت. انتظر بضع دقائق.', 429);
-    return publishUpload(request, env, user, { json, fail, readLimited, ownerKey });
   }
 
   const route = POST_ROUTES[url.pathname];
