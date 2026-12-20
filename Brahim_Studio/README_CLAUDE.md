@@ -324,7 +324,19 @@ A new account may first need a workers.dev subdomain.
   - sign-in page served, `app.js` 401, wrong password 401;
   - the right password sets the cookie, then status, `app.js` and `/api/keys` open, with storage on.
 
-**Not verified:** a real deploy, pending the owner's Cloudflare account and token.
+**Deployed (20 December 2026):** https://brahim-studio.brahimamzil980.workers.dev on the owner's account.
+
+Checked through the Cloudflare API:
+- `AUTH_MODE=password`;
+- D1 `DB` → `brahim-studio`;
+- secret `KEY_ENCRYPTION_SECRET` set;
+- workers.dev enabled.
+
+`OWNER_PASSWORD` is not set yet, so the site shows only the setup notice and opens nothing.
+
+To redeploy, `CLOUDFLARE_ACCOUNT_ID` must be set: the token is account-scoped.
+
+The page itself was not fetched from the session, because its network does not allow workers.dev.
 
 ## 1. Product intent and user context
 
