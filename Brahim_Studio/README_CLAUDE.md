@@ -333,7 +333,7 @@ Checked through the Cloudflare API:
 - secret `KEY_ENCRYPTION_SECRET` set;
 - workers.dev enabled.
 
-`OWNER_PASSWORD` is not set yet, so the site shows only the setup notice and opens nothing.
+`OWNER_PASSWORD` was added by the owner as a Secret in the dashboard at 19:41 UTC on 20 December 2026 (version `9467953f`, live at 100%), checked by name through the API, never by value. Sign-in itself was not tried from the session.
 
 **Dashboard incident (20 December 2026).** While adding the password in the dashboard, the owner typed it into the value of the plain variable `AUTH_MODE` and also edited `KEY_ENCRYPTION_SECRET`.
 - Effect: `AUTH_MODE` was no longer `password`, so the Worker fell back to Sites mode and trusted the forgeable `oai-authenticated-user-id` header. Nothing was stored (D1 held no tables), so no data or key was exposed.
