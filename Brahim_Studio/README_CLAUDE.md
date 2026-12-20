@@ -279,6 +279,53 @@ What the owner asked for (18–19 December):
    5. Download the kit.
    6. In a Claude chat that has vidIQ, attach the files and paste the message.
 
+## 0h. Hosting on Cloudflare without ChatGPT Sites — 20 December 2026 (Claude, ninth session)
+
+The owner could not update the Site through ChatGPT and asked to run the app from Claude without ChatGPT.
+
+**Why not inside Claude itself.** A Claude artifact page cannot hold the app:
+- its content security policy blocks fetches to other hosts;
+- remote images and audio do not load (only `data:` and `blob:`);
+- vidIQ, the only media provider reachable from a page, returns hosted URLs.
+
+So images, voice and the render could never get their bytes. The Worker is already in Cloudflare format, so it now also runs on the owner's own free Cloudflare account.
+
+**Owner sign-in** (`worker/auth.js`, enabled by `AUTH_MODE=password`):
+- `oai-authenticated-user-id` is ignored in this mode.
+- The owner signs in with `OWNER_PASSWORD`, a Worker secret the owner sets in the Cloudflare dashboard, 10 characters or more.
+- Session cookie `__Host-bs_session`:
+  - HMAC-signed and valid 30 days;
+  - flags HttpOnly, Secure, SameSite=Lax;
+  - its key depends on `KEY_ENCRYPTION_SECRET` and on the password, so changing the password signs out every device.
+- Without a valid session, `/` shows the sign-in page, and `app.js` and every `/api/` route answer 401.
+- Login protections:
+  - same origin only;
+  - 8 failures per address in 15 minutes, then 429 (per Worker instance);
+  - constant-time comparison.
+- Without the password or the secret, nothing opens (fail closed).
+- Sites mode (no `AUTH_MODE`) is unchanged.
+
+**Keys.** Keys saved in the app are stored in D1, encrypted with a key derived from `KEY_ENCRYPTION_SECRET`. R2 is no longer required for that; sync stays off without R2.
+
+**Deploy:** `CLOUDFLARE_API_TOKEN=… npm run deploy:cloudflare` (`scripts/deploy-cloudflare.mjs`). The script:
+1. builds the app;
+2. creates the D1 database `brahim-studio` if missing;
+3. writes `dist/wrangler.json`;
+4. deploys with wrangler 4.176.0;
+5. sets `KEY_ENCRYPTION_SECRET` to a random value if missing, never printed;
+6. reports whether `OWNER_PASSWORD` is set.
+
+A new account may first need a workers.dev subdomain.
+
+**Verified:**
+- `npm test`, 86 tests, including `scripts/auth.test.mjs`;
+- `wrangler deploy --dry-run`;
+- a local `wrangler dev` (workerd) run:
+  - sign-in page served, `app.js` 401, wrong password 401;
+  - the right password sets the cookie, then status, `app.js` and `/api/keys` open, with storage on.
+
+**Not verified:** a real deploy, pending the owner's Cloudflare account and token.
+
 ## 1. Product intent and user context
 
 - Product name: **Brahim Studio** (temporary working name, not a final branding decision).

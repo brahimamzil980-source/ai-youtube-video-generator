@@ -1,9 +1,11 @@
 // Brahim Studio — private Worker (Cloudflare-compatible fetch handler).
 //
-// Every /api/ route requires the identity header that the ChatGPT Sites
-// authentication boundary injects (`oai-authenticated-user-id`). That header is
-// trusted ONLY behind that boundary; do not expose this Worker elsewhere without
-// replacing `authenticatedUser()` with real authentication for the new host.
+// Every /api/ route requires an authenticated owner:
+// - on ChatGPT Sites (default), the identity header that the Sites authentication
+//   boundary injects (`oai-authenticated-user-id`), trusted ONLY behind that boundary;
+// - with AUTH_MODE=password (Cloudflare Workers, see wrangler.toml), the header is
+//   ignored and the owner signs in with OWNER_PASSWORD (worker/auth.js). The page and
+//   app.js are then served only to a signed-in owner too.
 //
 // Provider secrets are read from `env` (server-side secrets) and never returned,
 // logged, or echoed in error messages.
@@ -12,6 +14,7 @@
 // directly (tests) only exercises the API routes.
 
 import { handleSync, syncStatus } from './sync.js';
+import { handleAuth, sessionUser, passwordMode, loginPage } from './auth.js';
 import { handleKeys, withStoredKeys, providerDetail } from './keys.js';
 import { runSkill } from './skills.js';
 import { youtubeChannel, youtubeSearch, youtubeVideos } from './youtube.js';
@@ -129,12 +132,14 @@ function status(env) {
     research: { youtube: { configured: !!env.YOUTUBE_API_KEY, provider: 'YouTube Data API v3', dailyQuota: 10000 } },
     // Publishing goes through vidIQ from a Claude conversation (publish kit); the Worker never posts.
     publish: { provider: 'vidIQ', via: 'claude' },
+    auth: passwordMode(env) ? 'password' : 'host',
     sync: syncStatus(env),
     limits: { windowMinutes: RATE_WINDOW_MS / 60000, perWindow: rateLimits(env), scope: 'per-instance best effort' },
   };
 }
 
-function authenticatedUser(request) {
+async function authenticatedUser(request, env) {
+  if (passwordMode(env)) return sessionUser(request, env);
   return request.headers.get('oai-authenticated-user-id') || '';
 }
 
@@ -541,7 +546,9 @@ const POST_ROUTES = {
 };
 
 async function handleApi(request, env, url) {
-  const user = authenticatedUser(request);
+  const auth = await handleAuth(request, env, url, { json, fail, readLimited });
+  if (auth) return auth;
+  const user = await authenticatedUser(request, env);
   if (!user) return fail('سجّل الدخول لفتح هذه الميزة.', 401);
 
   const keys = await handleKeys(request, env, url, user, { json, fail, readLimited });
@@ -579,6 +586,12 @@ export default {
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
     const js = url.pathname === '/app.js';
     if (url.pathname !== '/' && url.pathname !== '/index.html' && !js) return new Response('Not found', { status: 404 });
+    if (passwordMode(env) && !(await sessionUser(request, env))) {
+      if (js) return new Response('Sign in first.', { status: 401, headers: { 'cache-control': 'no-store' } });
+      return new Response(request.method === 'HEAD' ? null : loginPage(env), {
+        headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY' },
+      });
+    }
     return new Response(request.method === 'HEAD' ? null : js ? APP_JS : HTML, {
       headers: {
         'content-type': js ? 'text/javascript;charset=utf-8' : 'text/html;charset=utf-8',

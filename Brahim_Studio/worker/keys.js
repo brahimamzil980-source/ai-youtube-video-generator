@@ -3,6 +3,7 @@
 // - Stored server-side only: D1 table `provider_keys`, encrypted with AES-GCM.
 // - The encryption key comes from the KEY_ENCRYPTION_SECRET secret when set; otherwise
 //   a random 256-bit key is generated once and kept in R2 (separate from the D1 data).
+//   With the secret, R2 is not needed (the Cloudflare deploy has D1 only).
 // - A key is never returned to the browser: only its source and last 4 characters.
 // - A key configured as a server secret (OPENAI_API_KEY / ANTHROPIC_API_KEY) always wins.
 
@@ -47,8 +48,10 @@ const keyTests = new Map();
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
 const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
+// D1 holds the encrypted keys; the encryption key comes from KEY_ENCRYPTION_SECRET or,
+// without it, from R2. So D1 plus either one is enough (Cloudflare free plan: D1 + secret).
 function keyStorageAvailable(env) {
-  return !!(env.DB && env.MEDIA);
+  return !!(env.DB && (env.KEY_ENCRYPTION_SECRET || env.MEDIA));
 }
 
 function ensureKeySchema(env) {

@@ -122,3 +122,14 @@ test('KEY_ENCRYPTION_SECRET is used instead of a generated master key', async ()
   const wrong = { ...env, KEY_ENCRYPTION_SECRET: 'another-secret-value-xyz' };
   assert.equal((await (await call(wrong, '/api/keys')).json()).openai.source, 'broken');
 });
+
+test('Cloudflare setup: D1 plus KEY_ENCRYPTION_SECRET stores keys without R2', async () => {
+  const env = { DB: mockD1(), KEY_ENCRYPTION_SECRET: 's'.repeat(48) };
+  assert.equal((await (await call(env, '/api/keys')).json()).storage, true);
+  assert.deepEqual(await (await save(env, 'openai', OPENAI_KEY)).json(), { saved: true, last4: 'WXYZ', overriddenByServer: false });
+  const row = await env.DB.prepare('SELECT * FROM provider_keys').bind().first();
+  assert(!JSON.stringify(row).includes('TESTKEY'), 'plaintext key stored');
+  assert.equal((await (await call(env, '/api/ai/status')).json()).providers.openai.configured, true);
+  // D1 alone (no secret, no R2) still refuses to store keys.
+  assert.equal((await (await call({ DB: mockD1() }, '/api/keys')).json()).storage, false);
+});
