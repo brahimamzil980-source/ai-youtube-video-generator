@@ -306,6 +306,21 @@ So images, voice and the render could never get their bytes. The Worker is alrea
 - Any value of `AUTH_MODE`, even a mistyped one, or an `OWNER_PASSWORD` secret alone, turns owner sign-in on (fail closed).
 - Sites mode (no `AUTH_MODE` and no `OWNER_PASSWORD`) is unchanged.
 
+**Claude connector (remote MCP, `worker/mcp.js`, 20 December 2026).** The owner asked, from another Claude chat, to use the studio from Claude.
+- Address to add in Claude (Settings → Connectors → Add custom connector): `https://brahim-studio.brahimamzil980.workers.dev/mcp`. Settings in the app shows it too, with the number of active connections and a «قطع ربط Claude» (disconnect) button.
+- Only in owner sign-in mode with `OWNER_PASSWORD` set and D1 bound; otherwise every path answers 404.
+- OAuth 2.1 served by the Worker:
+  - discovery at `/.well-known/oauth-protected-resource[/mcp]` and `/.well-known/oauth-authorization-server`, and a 401 with `resource_metadata` on `/mcp`;
+  - `/oauth/register` (DCR, public clients): stateless, the client_id is a signed list of redirect URIs; only `https://claude.ai|claude.com/api/mcp/auth_callback` and Claude Code's loopback `http://localhost|127.0.0.1:<any port>/callback` are accepted;
+  - `/oauth/authorize`: the owner signs in with the app password, then approves on a consent page (frame-denied, same-origin POST) that names the return host;
+  - `/oauth/token`: S256 PKCE, one-time codes (5 min), access 1 h, refresh 30 days rotating, `invalid_grant` on reuse.
+  - Codes and tokens are stored only as an HMAC keyed by `KEY_ENCRYPTION_SECRET` and the password, so a new `OWNER_PASSWORD` disconnects Claude.
+- `/mcp`: Streamable HTTP, JSON responses, protocol versions 2025-11-25 down to 2024-11-05. Tools call the same route handlers as the app, with the saved keys and the same rate limits:
+  - free: `studio_status`, `youtube_channel`, `youtube_search`, `youtube_video_stats`;
+  - paid (marked not read-only, description says PAID, so Claude asks first): `run_content_skill`, `write_text`, `generate_image` (returns the JPEG; not saved in the app).
+  - Not exposed: voice, video, transcription; the projects saved in the browser are not reachable.
+- Verified: `scripts/mcp.test.mjs` (10 tests), and the full flow (register, sign-in, consent, token, code reuse refused, initialize, tools/list, studio_status, refresh, disconnect) on a local `wrangler dev` (workerd + local D1). Deployed; not yet connected from Claude itself.
+
 **Keys.** Keys saved in the app are stored in D1, encrypted with a key derived from `KEY_ENCRYPTION_SECRET`. R2 is no longer required for that; sync stays off without R2.
 
 **Deploy:** `CLOUDFLARE_API_TOKEN=… npm run deploy:cloudflare` (`scripts/deploy-cloudflare.mjs`). The script:
@@ -319,7 +334,7 @@ So images, voice and the render could never get their bytes. The Worker is alrea
 A new account may first need a workers.dev subdomain.
 
 **Verified:**
-- `npm test`, 87 tests, including `scripts/auth.test.mjs`;
+- `npm test`, 97 tests, including `scripts/auth.test.mjs` and `scripts/mcp.test.mjs`;
 - `wrangler deploy --dry-run`;
 - a local `wrangler dev` (workerd) run:
   - sign-in page served, `app.js` 401, wrong password 401;

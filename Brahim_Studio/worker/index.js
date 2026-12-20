@@ -6,6 +6,8 @@
 // - with AUTH_MODE=password (Cloudflare Workers, see wrangler.toml), the header is
 //   ignored and the owner signs in with OWNER_PASSWORD (worker/auth.js). The page and
 //   app.js are then served only to a signed-in owner too.
+// - in that mode only, worker/mcp.js also serves a remote MCP server (/mcp) with its own
+//   OAuth, so the owner can use the studio from Claude (custom connector).
 //
 // Provider secrets are read from `env` (server-side secrets) and never returned,
 // logged, or echoed in error messages.
@@ -14,10 +16,11 @@
 // directly (tests) only exercises the API routes.
 
 import { handleSync, syncStatus } from './sync.js';
-import { handleAuth, sessionUser, passwordMode, loginPage } from './auth.js';
+import { handleAuth, sessionUser, passwordMode, authConfigured, loginPage, derivedHmacKey } from './auth.js';
 import { handleKeys, withStoredKeys, providerDetail } from './keys.js';
 import { runSkill } from './skills.js';
 import { youtubeChannel, youtubeSearch, youtubeVideos } from './youtube.js';
+import { handleMcp, handleMcpConnections } from './mcp.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -545,6 +548,14 @@ const POST_ROUTES = {
   '/api/youtube/videos': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeVideos(body, env, { json, fail, providerDetail }) },
 };
 
+// What worker/mcp.js needs (it has no imports, so the build can inline it).
+const mcpDeps = {
+  h: { json, fail, readLimited },
+  passwordMode, authConfigured, sessionUser, loginPage, derivedHmacKey,
+  routes: POST_ROUTES, withStoredKeys, takeRateToken, status,
+  textTasks: Object.keys(TASKS),
+};
+
 async function handleApi(request, env, url) {
   const auth = await handleAuth(request, env, url, { json, fail, readLimited });
   if (auth) return auth;
@@ -553,6 +564,8 @@ async function handleApi(request, env, url) {
 
   const keys = await handleKeys(request, env, url, user, { json, fail, readLimited });
   if (keys) return keys;
+  const connections = await handleMcpConnections(request, env, url, mcpDeps);
+  if (connections) return connections;
   // Keys saved in the app fill in for missing server secrets on every other route.
   env = await withStoredKeys(env, user);
 
@@ -581,6 +594,8 @@ async function handleApi(request, env, url) {
 export default {
   async fetch(request, env = {}) {
     const url = new URL(request.url);
+    const mcp = await handleMcp(request, env, url, mcpDeps);
+    if (mcp) return mcp;
     if (url.pathname.startsWith('/api/')) return handleApi(request, env, url);
 
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });

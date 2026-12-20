@@ -38,6 +38,13 @@ async function sessionKey(env) {
   return crypto.subtle.importKey('raw', await sha256(seed), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
+// HMAC keys for other signed values (worker/mcp.js). `withPassword` ties a key to the
+// current OWNER_PASSWORD too, so changing the password invalidates what it signed.
+async function derivedHmacKey(env, purpose, withPassword) {
+  const seed = 'brahim-studio-' + purpose + ':' + env.KEY_ENCRYPTION_SECRET + (withPassword ? ':' + hex(await sha256(env.OWNER_PASSWORD)) : '');
+  return crypto.subtle.importKey('raw', await sha256(seed), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+
 function readCookie(request, name) {
   for (const part of (request.headers.get('cookie') || '').split(';')) {
     const i = part.indexOf('=');
@@ -135,4 +142,4 @@ function loginPage(env) {
 <script>{const f=document.getElementById('f');if(f)f.addEventListener('submit',async(e)=>{e.preventDefault();const m=document.getElementById('m');m.textContent='';try{const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('p').value})});if(r.ok){location.reload();return}const d=await r.json().catch(()=>({}));m.textContent=d.error||'تعذر الدخول.'}catch{m.textContent='انقطع الاتصال.'}})}</script></body></html>`;
 }
 
-export { handleAuth, sessionUser, passwordMode, authConfigured, loginPage, makeSession, failures as _authFailures };
+export { handleAuth, sessionUser, passwordMode, authConfigured, loginPage, makeSession, derivedHmacKey, failures as _authFailures };
