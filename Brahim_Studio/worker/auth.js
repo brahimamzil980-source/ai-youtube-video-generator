@@ -23,8 +23,10 @@ const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g
 const sha256 = async (text) => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text)));
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 
+// Fail closed: any AUTH_MODE value at all (even a mistyped one), or an OWNER_PASSWORD secret,
+// turns owner sign-in on. Only a host with neither (ChatGPT Sites) trusts its identity header.
 function passwordMode(env) {
-  return env.AUTH_MODE === 'password';
+  return Boolean(env.AUTH_MODE) || env.OWNER_PASSWORD !== undefined;
 }
 
 function authConfigured(env) {

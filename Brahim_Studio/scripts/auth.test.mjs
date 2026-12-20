@@ -106,3 +106,13 @@ test('logout clears the cookie; host mode keeps the Sites behaviour', async () =
   assert.equal((await sites.json()).auth, 'host');
   assert.equal((await app.fetch(post('/api/auth/login', { password: 'x' }), {})).status, 404);
 });
+
+test('a mistyped AUTH_MODE or a lone OWNER_PASSWORD still fails closed', async () => {
+  // A password typed into AUTH_MODE by mistake must not fall back to trusting the forgeable header.
+  for (const e of [{ AUTH_MODE: 'not-the-word-password' }, { OWNER_PASSWORD: 'correct horse battery' }]) {
+    const page = await app.fetch(get('/', { 'oai-authenticated-user-id': 'owner' }), e);
+    assert.doesNotMatch(await page.text(), /app\.js/);
+    assert.equal((await app.fetch(get('/app.js', { 'oai-authenticated-user-id': 'owner' }), e)).status, 401);
+    assert.equal((await app.fetch(get('/api/ai/status', { 'oai-authenticated-user-id': 'owner' }), e)).status, 401);
+  }
+});

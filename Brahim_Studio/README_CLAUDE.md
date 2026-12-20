@@ -303,7 +303,8 @@ So images, voice and the render could never get their bytes. The Worker is alrea
   - 8 failures per address in 15 minutes, then 429 (per Worker instance);
   - constant-time comparison.
 - Without the password or the secret, nothing opens (fail closed).
-- Sites mode (no `AUTH_MODE`) is unchanged.
+- Any value of `AUTH_MODE`, even a mistyped one, or an `OWNER_PASSWORD` secret alone, turns owner sign-in on (fail closed).
+- Sites mode (no `AUTH_MODE` and no `OWNER_PASSWORD`) is unchanged.
 
 **Keys.** Keys saved in the app are stored in D1, encrypted with a key derived from `KEY_ENCRYPTION_SECRET`. R2 is no longer required for that; sync stays off without R2.
 
@@ -318,7 +319,7 @@ So images, voice and the render could never get their bytes. The Worker is alrea
 A new account may first need a workers.dev subdomain.
 
 **Verified:**
-- `npm test`, 86 tests, including `scripts/auth.test.mjs`;
+- `npm test`, 87 tests, including `scripts/auth.test.mjs`;
 - `wrangler deploy --dry-run`;
 - a local `wrangler dev` (workerd) run:
   - sign-in page served, `app.js` 401, wrong password 401;
@@ -333,6 +334,15 @@ Checked through the Cloudflare API:
 - workers.dev enabled.
 
 `OWNER_PASSWORD` is not set yet, so the site shows only the setup notice and opens nothing.
+
+**Dashboard incident (20 December 2026).** While adding the password in the dashboard, the owner typed it into the value of the plain variable `AUTH_MODE` and also edited `KEY_ENCRYPTION_SECRET`.
+- Effect: `AUTH_MODE` was no longer `password`, so the Worker fell back to Sites mode and trusted the forgeable `oai-authenticated-user-id` header. Nothing was stored (D1 held no tables), so no data or key was exposed.
+- Fixed the same day:
+  - redeployed, so `AUTH_MODE=password` again;
+  - `KEY_ENCRYPTION_SECRET` replaced with a fresh random value;
+  - `passwordMode` changed so that any `AUTH_MODE` value, or an `OWNER_PASSWORD` alone, keeps sign-in on; a test covers it.
+- That typed password now sits in plain text in the Worker's version history (two dashboard versions). The owner was told not to use it: he should choose a new one when adding `OWNER_PASSWORD`, and change it wherever else he uses it.
+- Never repeat that value anywhere.
 
 To redeploy, `CLOUDFLARE_ACCOUNT_ID` must be set: the token is account-scoped.
 
