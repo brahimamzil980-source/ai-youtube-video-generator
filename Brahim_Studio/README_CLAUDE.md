@@ -319,7 +319,8 @@ So images, voice and the render could never get their bytes. The Worker is alrea
   - free: `studio_status`, `youtube_channel`, `youtube_search`, `youtube_video_stats`;
   - paid (marked not read-only, description says PAID, so Claude asks first): `run_content_skill`, `write_text`, `generate_image` (returns the JPEG; not saved in the app).
   - Not exposed: voice, video, transcription; the projects saved in the browser are not reachable.
-- Verified: `scripts/mcp.test.mjs` (10 tests), and the full flow (register, sign-in, consent, token, code reuse refused, initialize, tools/list, studio_status, refresh, disconnect) on a local `wrangler dev` (workerd + local D1). Deployed; not yet connected from Claude itself.
+- First real try from Claude failed with «طلب مرفوض / Origin not allowed»: the consent page sent `Referrer-Policy: no-referrer`, so the browser posted the approval with `Origin: null`. Fixed: OAuth pages use `same-origin`, and an `Origin: null` POST is accepted only with the browser-set `Sec-Fetch-Site: same-origin`. A real Chromium run (Playwright) of sign-in → consent → redirect → token → initialize now passes against local workerd.
+- Verified: `scripts/mcp.test.mjs` (11 tests), and the full flow (register, sign-in, consent, token, code reuse refused, initialize, tools/list, studio_status, refresh, disconnect) on a local `wrangler dev` (workerd + local D1). Deployed; not yet connected from Claude itself.
 
 **Keys.** Keys saved in the app are stored in D1, encrypted with a key derived from `KEY_ENCRYPTION_SECRET`. R2 is no longer required for that; sync stays off without R2.
 
@@ -334,7 +335,7 @@ So images, voice and the render could never get their bytes. The Worker is alrea
 A new account may first need a workers.dev subdomain.
 
 **Verified:**
-- `npm test`, 97 tests, including `scripts/auth.test.mjs` and `scripts/mcp.test.mjs`;
+- `npm test`, 98 tests, including `scripts/auth.test.mjs` and `scripts/mcp.test.mjs`;
 - `wrangler deploy --dry-run`;
 - a local `wrangler dev` (workerd) run:
   - sign-in page served, `app.js` 401, wrong password 401;

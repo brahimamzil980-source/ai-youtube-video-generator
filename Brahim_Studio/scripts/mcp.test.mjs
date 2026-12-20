@@ -251,3 +251,20 @@ test('a new password or "Disconnect" ends every Claude connection', async () => 
   assert.equal((await mcp(env, t.access_token, { jsonrpc: '2.0', id: 1, method: 'ping' })).status, 401);
   assert.equal((await tokenCall(env, { grant_type: 'refresh_token', refresh_token: t.refresh_token, client_id: t.clientId })).data.error, 'invalid_grant');
 });
+
+test('consent pages keep their origin, and "Origin: null" needs Sec-Fetch-Site same-origin', async () => {
+  const env = makeEnv();
+  const { data: client } = await registerClient(env);
+  const params = authorizeParams(client.client_id, pkce().challenge);
+  // With Referrer-Policy no-referrer, browsers send "Origin: null" on the consent POST.
+  assert.equal((await app.fetch(req('/oauth/authorize?' + params), env)).headers.get('referrer-policy'), 'same-origin');
+  const cookie = await signIn(env);
+  assert.equal((await app.fetch(req('/oauth/authorize?' + params, { headers: { cookie } }), env)).headers.get('referrer-policy'), 'same-origin');
+  const post = (headers) => app.fetch(req('/oauth/authorize', { method: 'POST', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded', ...headers }, body: params.toString() + '&decision=allow' }), env);
+  assert.equal((await post({ origin: 'null' })).status, 403);
+  assert.equal((await post({})).status, 403);
+  assert.equal((await post({ origin: 'null', 'sec-fetch-site': 'cross-site' })).status, 403);
+  assert.equal((await post({ origin: 'null', 'sec-fetch-site': 'same-origin' })).status, 302);
+  assert.equal((await post({ 'sec-fetch-site': 'same-origin' })).status, 302);
+  assert.equal((await post({ origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' })).status, 403);
+});

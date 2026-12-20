@@ -171,7 +171,9 @@ function oauthPage(title, inner) {
 function htmlResponse(html, status = 200) {
   return new Response(html, {
     status,
-    headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" },
+    // same-origin, not no-referrer: with no-referrer, browsers send "Origin: null" on the
+    // consent form POST and on the sign-in fetch, and both would be refused.
+    headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" },
   });
 }
 
@@ -195,6 +197,15 @@ function redirectWith(uri, values) {
   return new Response(null, { status: 302, headers: { location: u.toString(), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' } });
 }
 
+// The consent POST must come from this site's own page. Origin is checked when the browser
+// gives one; when it says "null" or nothing, Sec-Fetch-Site (set by the browser, not by
+// pages) must say same-origin.
+function sameOriginPost(request, url) {
+  const origin = request.headers.get('origin');
+  if (origin && origin !== 'null') return origin === url.origin;
+  return request.headers.get('sec-fetch-site') === 'same-origin';
+}
+
 async function authorize(request, env, url, deps) {
   const signedIn = await deps.sessionUser(request, env);
   if (request.method === 'GET') {
@@ -205,7 +216,7 @@ async function authorize(request, env, url, deps) {
     return htmlResponse(consentPage(req, url.searchParams));
   }
   if (request.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-  if (request.headers.get('origin') !== url.origin) return htmlResponse(oauthPage('Brahim Studio', '<h1>طلب مرفوض</h1><p>Origin not allowed.</p>'), 403);
+  if (!sameOriginPost(request, url)) return htmlResponse(oauthPage('Brahim Studio', '<h1>طلب مرفوض</h1><p>Origin not allowed.</p>'), 403);
   if (!signedIn) return htmlResponse(deps.loginPage(env), 401);
   if (!(request.headers.get('content-type') || '').startsWith('application/x-www-form-urlencoded')) return new Response('Unsupported form', { status: 415 });
   let params;
