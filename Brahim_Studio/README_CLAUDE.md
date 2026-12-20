@@ -320,7 +320,7 @@ So images, voice and the render could never get their bytes. The Worker is alrea
   - paid (marked not read-only, description says PAID, so Claude asks first): `run_content_skill`, `write_text`, `generate_image` (returns the JPEG; not saved in the app).
   - Not exposed: voice, video, transcription; the projects saved in the browser are not reachable.
 - First real try from Claude failed with «طلب مرفوض / Origin not allowed»: the consent page sent `Referrer-Policy: no-referrer`, so the browser posted the approval with `Origin: null`. Fixed: OAuth pages use `same-origin`, and an `Origin: null` POST is accepted only with the browser-set `Sec-Fetch-Site: same-origin`. A real Chromium run (Playwright) of sign-in → consent → redirect → token → initialize now passes against local workerd.
-- Verified: `scripts/mcp.test.mjs` (11 tests), and the full flow (register, sign-in, consent, token, code reuse refused, initialize, tools/list, studio_status, refresh, disconnect) on a local `wrangler dev` (workerd + local D1). Deployed; not yet connected from Claude itself.
+- Verified: `scripts/mcp.test.mjs` (11 tests), and the full flow (register, sign-in, consent, token, code reuse refused, initialize, tools/list, studio_status, refresh, disconnect) on a local `wrangler dev` (workerd + local D1). Deployed. Connected from Claude by the owner at about 21:12 UTC on 20 December 2026 (one active grant in D1); the free `studio_status` tool, called from a Claude session, answered with OpenAI and YouTube configured.
 
 **Keys.** Keys saved in the app are stored in D1, encrypted with a key derived from `KEY_ENCRYPTION_SECRET`. R2 is no longer required for that; sync stays off without R2.
 
