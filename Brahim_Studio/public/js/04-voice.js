@@ -29,9 +29,60 @@ function stopSpeech() {
   $('speak').disabled = !synth || !$('voicechoice').value;
 }
 
+// Narration voices of every speech provider. OpenAI voices are plain names; ElevenLabs
+// voices are "el:<voice_id>". The voice decides the provider, its model and its limits.
+const VOICE_PROVIDERS = { tts: 'OpenAI', elevenlabs: 'ElevenLabs' };
+const isElevenVoice = (v) => typeof v === 'string' && v.startsWith('el:');
+
+function ttsFor(voice) {
+  return providerStatus?.media?.[isElevenVoice(voice) ? 'elevenlabs' : 'tts'] || null;
+}
+
+function voiceOptions() {
+  const media = providerStatus?.media || {};
+  return [
+    ...(media.tts?.voices || []).map((v) => ({ value: v, name: v[0].toUpperCase() + v.slice(1), group: 'tts' })),
+    ...(media.elevenlabs?.voices || []).map((v) => ({ value: v.id, name: v.name, note: v.note, group: 'elevenlabs' })),
+  ];
+}
+
+function voiceLabel(voice) {
+  const o = voiceOptions().find((x) => x.value === voice);
+  if (o) return o.name + ' — ' + VOICE_PROVIDERS[o.group];
+  return isElevenVoice(voice) ? 'ElevenLabs ' + voice.slice(3, 11) + '…' : String(voice || '');
+}
+
+// Fills a voice <select> grouped by provider, keeping the selection when it still exists.
+function fillVoiceSelect(sel, fallback) {
+  const opts = voiceOptions();
+  const sig = opts.map((o) => o.value).join(',') + '|' + Object.keys(VOICE_PROVIDERS).map((g) => !!providerStatus?.media?.[g]?.configured).join();
+  if (sel.dataset.sig === sig) return;
+  const keep = sel.value;
+  sel.replaceChildren();
+  for (const [group, name] of Object.entries(VOICE_PROVIDERS)) {
+    const list = opts.filter((o) => o.group === group);
+    if (!list.length) continue;
+    const g = document.createElement('optgroup');
+    g.label = name + (providerStatus?.media?.[group]?.configured ? '' : ' (غير مفعّل)');
+    list.forEach((o) => g.append(new Option(o.note ? o.name + ' (' + o.note + ')' : o.name, o.value)));
+    sel.append(g);
+  }
+  sel.dataset.sig = sig;
+  const has = (v) => opts.some((o) => o.value === v);
+  sel.value = has(keep) ? keep : has(fallback) ? fallback : opts[0]?.value || '';
+}
+
+// ElevenLabs voices come as MP3 only: the format choice follows the voice.
+function syncFormatToVoice(voiceSel, formatSel) {
+  const eleven = isElevenVoice(voiceSel.value);
+  const wav = [...formatSel.options].find((o) => o.value === 'wav');
+  if (wav) wav.disabled = eleven;
+  if (eleven) formatSel.value = 'mp3';
+}
+
 function countVoice() {
   const n = $('voicetext').value.length;
-  const max = Math.min(3800, providerStatus?.media?.tts?.maxChars || 4000);
+  const max = Math.min(3800, ttsFor($('ttsvoice').value)?.maxChars || 4000);
   const parts = n > max ? splitNarration($('voicetext').value, max).length : 1;
   $('voicecount').textContent = n + ' حرف' + (parts > 1 ? ' — سيُولَّد على ' + parts + ' أجزاء ويُدمج في ملف واحد' : '') + (n > LONG_TEXT_MAX_CHARS ? ' — الحد الأقصى ' + LONG_TEXT_MAX_CHARS + ' حرف' : '');
 }
@@ -111,20 +162,20 @@ let ttsBusy = false;
 let lastAudio = null;
 
 function updateTtsState() {
-  const tts = providerStatus?.media?.tts;
-  if (tts && !$('ttsvoice').options.length) {
-    tts.voices.forEach((v) => $('ttsvoice').add(new Option(v[0].toUpperCase() + v.slice(1), v)));
-    $('ttsvoice').value = tts.voices.includes('coral') ? 'coral' : tts.voices[0];
-  }
+  if (providerStatus) fillVoiceSelect($('ttsvoice'), db.channel.voice);
+  syncFormatToVoice($('ttsvoice'), $('ttsformat'));
+  const eleven = isElevenVoice($('ttsvoice').value);
+  const tts = ttsFor($('ttsvoice').value);
   $('ttsconnection').textContent = !providerStatus
     ? 'تعذر التحقق من الاتصال بالخادم.'
     : tts?.configured
-      ? '● مهيّأ — ' + tts.model + ' (أول ملف ناجح يؤكد الصلاحية)'
-      : '○ غير مفعّل — أضف مفتاح OpenAI من «الاتصال والبيانات»';
+      ? '● مهيّأ — ' + tts.provider + ' · ' + tts.model + ' (أول ملف ناجح يؤكد الصلاحية)' + (eleven ? '. ملاحظات الأداء تخص أصوات OpenAI؛ صوت ElevenLabs يحتفظ بأدائه.' : '')
+      : '○ غير مفعّل — أضف مفتاح ' + (eleven ? 'ElevenLabs' : 'OpenAI') + ' من «الاتصال والبيانات»';
   $('ttsgenerate').disabled = ttsBusy || !tts?.configured;
   countVoice();
 }
 onStatus(updateTtsState);
+$('ttsvoice').onchange = updateTtsState;
 
 // A long text is generated part by part. Finished parts stay in memory (per text and
 // settings), so after a failure or a stop, generating again only pays for missing parts.
@@ -138,8 +189,9 @@ function ttsSettings(text) {
 function narrationJob(settings) {
   const key = JSON.stringify(settings);
   if (!narrationJobs.has(key)) {
-    const parts = splitNarration(settings.text, Math.min(3800, providerStatus.media.tts.maxChars));
-    narrationJobs.set(key, { key, settings, parts, audio: parts.map(() => null), model: providerStatus.media.tts.model });
+    const tts = ttsFor(settings.voice);
+    const parts = splitNarration(settings.text, Math.min(3800, tts?.maxChars || 4000));
+    narrationJobs.set(key, { key, settings, parts, audio: parts.map(() => null), model: tts?.model || '', provider: tts?.provider || 'OpenAI' });
   }
   return narrationJobs.get(key);
 }
@@ -147,7 +199,7 @@ function narrationJob(settings) {
 // Confirmation lines describing what a narration will cost.
 function narrationCostLines(job) {
   const remaining = job.audio.filter((a) => !a).length;
-  const lines = ['• ملف صوتي ' + job.settings.format.toUpperCase() + ' بنموذج ' + job.model, '• الصوت ' + job.settings.voice + ' · ' + job.settings.text.length + ' حرف'];
+  const lines = ['• ملف صوتي ' + job.settings.format.toUpperCase() + ' من ' + job.provider + ' بنموذج ' + job.model, '• الصوت ' + voiceLabel(job.settings.voice) + ' · ' + job.settings.text.length + ' حرف' + (isElevenVoice(job.settings.voice) ? ' (تُخصم من رصيد حروف ElevenLabs)' : '')];
   if (job.parts.length > 1) lines.push('• النص طويل: ' + job.parts.length + ' أجزاء' + (remaining < job.parts.length ? '، باقي ' + remaining + ' (الأجزاء الجاهزة لن تُعاد)' : '') + '، ثم تُدمج في ملف واحد');
   return lines;
 }

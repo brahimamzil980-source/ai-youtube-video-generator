@@ -21,7 +21,7 @@ Source now lives in `Brahim_Studio/` of the GitHub repo `ai-youtube-video-genera
 | Feature | Route | Provider call |
 | --- | --- | --- |
 | Writing (fixed) | `POST /api/ai/generate` | OpenAI `/v1/responses`; Claude `/v1/messages` now with `x-api-key` (was wrongly `Authorization: Bearer`) and `anthropic-version: 2026-10-21`, `max_tokens 16000`, `output_config.effort` (`ANTHROPIC_EFFORT`, default `medium`), refusal handling |
-| Downloadable narration | `POST /api/tts` → MP3/WAV bytes | OpenAI `/v1/audio/speech` (`OPENAI_TTS_MODEL`, default `gpt-4o-mini-tts`), 13 preset voices, ≤4000 chars, language/pace/style via `instructions` |
+| Downloadable narration | `POST /api/tts` → MP3/WAV bytes | OpenAI `/v1/audio/speech` (`OPENAI_TTS_MODEL`, default `gpt-4o-mini-tts`), 13 preset voices, ≤4000 chars, language/pace/style via `instructions`. Voices `el:<id>` go to ElevenLabs instead (MP3, see 0i) |
 | Images | `POST /api/image` → base64 JPEG | `/v1/images/generations`; with character/scene references `/v1/images/edits` (`image[]`, ≤4 refs, signature-checked). `OPENAI_IMAGE_MODEL`, default `gpt-image-2`. Sizes 1024x1536 / 1536x1024 / 1024x1024, quality low/medium/high |
 | Video (text→video, image→video) | `POST /api/video` → job id; `GET /api/video/status?id=`; `GET /api/video/content?id=` | `/v1/videos` multipart (`OPENAI_VIDEO_MODEL`, default `sora-2`), seconds 4/8/12, sizes 720x1280 / 1280x720, `input_reference` cropped client-side to the exact size |
 
@@ -363,6 +363,28 @@ Checked through the Cloudflare API:
 To redeploy, `CLOUDFLARE_ACCOUNT_ID` must be set: the token is account-scoped.
 
 The page itself was not fetched from the session, because its network does not allow workers.dev.
+
+## 0i. ElevenLabs narration — 21 December 2026 (Claude, tenth session)
+
+The owner said yes to a second speech provider for better voices. ElevenLabs narration now sits beside OpenAI.
+
+How it works:
+- The voice decides the provider. ElevenLabs voices are written `el:<voice_id>`, so the channel voice stays one string everywhere (profile, brief, production, story, voice studio).
+- `POST /api/tts` with an `el:` voice calls `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128` with the `xi-api-key` header.
+  - Model: `ELEVENLABS_TTS_MODEL`, default `eleven_multilingual_v2` (the most stable on long narration; 10,000 chars, en/ar/fr). `eleven_v3` also works (5,000 chars). `eleven_v4` is only on the Text to Dialogue API and is not used.
+  - MP3 only. The pace maps to `voice_settings.speed` (0.9 / 1 / 1.1). The OpenAI style notes are not sent: the voice keeps its own delivery.
+  - The 4,000-char part size and the client's split-and-merge path are unchanged.
+  - Known refusals get their own message: `quota_exceeded` (429), `missing_permissions`, `detected_unusual_activity` (free-tier use blocked from hosting IPs), `voice_not_found`.
+- `GET /api/ai/status` has `media.elevenlabs {configured, provider, model, voices, formats:['mp3'], maxChars}`.
+- Keys: `elevenlabs` in `KEY_PROVIDERS` (`ELEVENLABS_API_KEY`, `sk_…` or 32 hex). The free test lists `/v1/models`; a `missing_permissions` answer still counts as a valid key, because narration only needs «Text to Speech». Error details from ElevenLabs (`{detail:{status,message}}`) are scrubbed of keys.
+- The channel voice: Claude picked ElevenLabs' default voice **Brian** (`nPczCjzI2devNBz1zQrb`, deep, calm American narrator). It is a default voice, so it works through the API on every plan. Library voices may need a paid plan for API use.
+  - The profile offers it with one button once the key is saved («استعمله كصوت القناة», then the usual confirm). Nothing switches by itself; existing productions keep their voice.
+  - Until then the channel voice stays `ash` (OpenAI).
+- UI: grouped voice lists (OpenAI / ElevenLabs) in the voice studio and story page, WAV disabled for ElevenLabs voices, a Settings key card and status row.
+
+Verified: 101/101 tests, including mocked ElevenLabs requests, refusals and key tests. Headless browser on the local preview: the channel profile shows Brian and switches to it; the voice studio groups voices, forces MP3 and enables generation; no page errors.
+
+Not verified: a real ElevenLabs MP3. The owner has not saved an ElevenLabs key in the app yet. The first real file after he saves one is the proof.
 
 ## 1. Product intent and user context
 

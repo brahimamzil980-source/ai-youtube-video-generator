@@ -1,7 +1,7 @@
 // API keys entered in Settings. Keys go to the server once and never come back:
 // the page only ever sees their source and last 4 characters.
 
-const KEY_LABELS = { openai: 'OpenAI', anthropic: 'Claude', youtube: 'YouTube Data API' };
+const KEY_LABELS = { openai: 'OpenAI', anthropic: 'Claude', youtube: 'YouTube Data API', elevenlabs: 'ElevenLabs' };
 // Providers the app no longer uses: a key saved earlier can only be deleted.
 const LEGACY_KEY_LABELS = { blotato: 'Blotato' };
 let keyStorage = false;

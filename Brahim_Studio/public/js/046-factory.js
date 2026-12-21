@@ -90,7 +90,7 @@ function fillFactoryForm() {
     }
   }
   if (!factoryBusy) $('fprovider').value = writerFor($('fprovider').value);
-  $('fvoicenote').textContent = 'الصوت: ' + ch.voice[0].toUpperCase() + ch.voice.slice(1) + ' — نفس الصوت في كل الفيديوهات (يتغير من «ملف القناة» فقط).';
+  $('fvoicenote').textContent = 'الصوت: ' + voiceLabel(ch.voice) + ' — نفس الصوت في كل الفيديوهات (يتغير من «ملف القناة» فقط).';
   fillDurations();
 }
 
@@ -606,7 +606,7 @@ function stepBlocked(prod, key) {
   if (key === 'mix' && !(window.OfflineAudioContext || window.webkitOfflineAudioContext)) return 'هذا المتصفح لا يدعم معالجة الصوت.';
   if (['images', 'thumbnail'].includes(key) && !media?.image?.configured) return 'توليد الصور غير مفعّل (مفتاح OpenAI).';
   if (key === 'videos' && !media?.video?.configured) return 'توليد الفيديو غير مفعّل (مفتاح OpenAI).';
-  if (key === 'voice' && !media?.tts?.configured) return 'التعليق الصوتي غير مفعّل (مفتاح OpenAI).';
+  if (key === 'voice' && !ttsFor(prod.brief.voice || db.channel.voice)?.configured) return isElevenVoice(prod.brief.voice || db.channel.voice) ? 'صوت ElevenLabs غير مفعّل (أضف مفتاح ElevenLabs).' : 'التعليق الصوتي غير مفعّل (مفتاح OpenAI).';
   if (TEXT_STEPS.includes(key) && !providerStatus?.providers?.[prod.brief.provider]?.configured) return 'الكاتب المختار غير مفعّل.';
   if (['render', 'clips'].includes(key) && !window.MediaRecorder) return 'هذا المتصفح لا يدعم تسجيل الفيديو.';
   return null;
@@ -620,7 +620,7 @@ function stepDetail(prod, key) {
     case 'script': return prod.script ? '«' + prod.script.title + '» · ' + scenes.length + ' مشاهد · ' + scenes.reduce((n, p) => n + (p.sceneSeconds || 0), 0) + ' ثانية مخططة' : '';
     case 'images': return scenes.length ? count('image') + ' من ' + scenes.length : '';
     case 'videos': return !prod.brief.animate ? 'غير مفعّل: المشاهد تتحرك بتقريب وتحريك للصورة (مجاني).' : scenes.length ? count('video') + ' من ' + scenes.length + (scenes.some(pendingVideo) ? ' · قيد التوليد' : '') : '';
-    case 'voice': return prod.voice ? clock(prod.voice.duration) + ' · ' + prod.voice.voice + ' · ' + prod.voice.chars + ' حرف' : '';
+    case 'voice': return prod.voice ? clock(prod.voice.duration) + ' · ' + voiceLabel(prod.voice.voice) + ' · ' + prod.voice.chars + ' حرف' : '';
     case 'captions': return prod.captions ? (prod.captions.source === 'whisper' ? 'توقيت دقيق (تفريغ)' : 'توقيت تقديري') + ' · ' + prod.captions.cues.length + ' سطر' + (prod.captions.note ? ' · ' + prod.captions.note : '') : '';
     case 'thumbnail': return prod.thumbnail?.data ? '«' + prod.thumbnail.data.concepts[prod.thumbnail.chosen].name + '»' + (prod.thumbnail.text ? ' · نص: ' + prod.thumbnail.text : '') : '';
     case 'package': return prod.package ? Object.keys(prod.package.platforms).map((k) => FACTORY_PLATFORM_LABELS[k] || k).join(' · ') : '';
@@ -671,7 +671,10 @@ function paidLinesFor(prod, keys) {
     const n = scenes.length ? scenes.filter((p) => !latestOutput(p, 'video') && !pendingVideo(p)).length : sceneCount;
     if (n) lines.push('• ' + (scenes.length ? '' : 'حوالي ') + n + ' فيديو بنموذج ' + media.video.model + ' (4–12 ثانية لكل مشهد)');
   }
-  if (keys.includes('voice') && !prod.voice) lines.push('• تعليق صوتي MP3 بنموذج ' + media.tts.model + ' (' + (scenes.length ? narrationText(prod).length + ' حرف' : 'حوالي ' + Math.round(b.seconds * 15) + ' حرف') + ')');
+  if (keys.includes('voice') && !prod.voice) {
+    const tts = ttsFor(b.voice || db.channel.voice);
+    lines.push('• تعليق صوتي MP3 من ' + (tts?.provider || 'OpenAI') + ' بنموذج ' + (tts?.model || '') + ' (' + (scenes.length ? narrationText(prod).length + ' حرف' : 'حوالي ' + Math.round(b.seconds * 15) + ' حرف') + ')');
+  }
   if (keys.includes('captions') && !prod.captions && transcribeAvailable(prod)) lines.push('• تفريغ صوتي للتوقيت بنموذج ' + media.transcribe.model + ' (حوالي ' + Math.ceil(b.seconds / 60) + ' دقيقة صوت)');
   if (keys.includes('thumbnail') && !prod.thumbnail?.baseAssetId) lines.push('• صورة خلفية واحدة للصورة المصغرة');
   if (keys.includes('mix') && !prod.mix) lines.push('• ميكساج الصوت والموسيقى والمؤثرات في المتصفح (مجاني)');

@@ -14,6 +14,7 @@ function renderConnection(s) {
   row('كتابة — Claude', mark(s.providers.anthropic.configured, s.providers.anthropic.model));
   row('صور — OpenAI', mark(s.media.image.configured, s.media.image.model));
   row('صوت MP3/WAV — OpenAI', mark(s.media.tts.configured, s.media.tts.model));
+  if (s.media.elevenlabs) row('صوت MP3 — ElevenLabs', mark(s.media.elevenlabs.configured, s.media.elevenlabs.model));
   row('فيديو — OpenAI', mark(s.media.video.configured, s.media.video.model));
   if (s.media.transcribe) row('توقيت الترجمة — OpenAI', mark(s.media.transcribe.configured, s.media.transcribe.model));
   if (s.research?.youtube) row('رادار القناة — YouTube', mark(s.research.youtube.configured, 'Data API v3'));

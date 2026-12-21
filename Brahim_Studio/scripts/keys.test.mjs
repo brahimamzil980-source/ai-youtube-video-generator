@@ -106,6 +106,30 @@ test('test endpoint reports valid and rejected keys without exposing them', asyn
   assert.equal((await call(env, '/api/keys/anthropic/test', { method: 'POST' })).status, 404);
 });
 
+test('an ElevenLabs key is saved, enables the narrator and is tested for free', async () => {
+  const env = envFor();
+  const EL_KEY = 'sk_TESTKEY1234567890abcdefELVN';
+  assert.equal((await save(env, 'elevenlabs', 'sk-not-eleven')).status, 400);
+  assert.equal((await save(env, 'elevenlabs', EL_KEY)).status, 200);
+  assert.equal((await save(env, 'elevenlabs', 'a1b2c3d4e5f60718293a4b5c6d7e8f90')).status, 200);
+  await save(env, 'elevenlabs', EL_KEY);
+  const status = await (await call(env, '/api/ai/status')).json();
+  assert.equal(status.media.elevenlabs.configured, true);
+  const summary = await (await call(env, '/api/keys')).json();
+  assert.deepEqual(summary.elevenlabs, { source: 'stored', last4: 'ELVN' });
+  for (const [res, ok] of [[new Response('{"models":[]}'), true], [new Response(JSON.stringify({ detail: { status: 'missing_permissions', message: 'The API key is missing the permission models_read' } }), { status: 401 }), true], [new Response(JSON.stringify({ detail: { status: 'invalid_api_key', message: 'Invalid API key' } }), { status: 401 }), false]]) {
+    await withFetch(async (url, init) => {
+      assert.equal(url, 'https://api.elevenlabs.io/v1/models');
+      assert.equal(init.headers['xi-api-key'], EL_KEY);
+      return res;
+    }, async () => {
+      const text = await (await call(env, '/api/keys/elevenlabs/test', { method: 'POST' })).text();
+      assert.equal(JSON.parse(text).ok, ok);
+      assert(!text.includes('TESTKEY'));
+    });
+  }
+});
+
 test('delete removes the saved key', async () => {
   const env = envFor();
   await save(env, 'openai', OPENAI_KEY);

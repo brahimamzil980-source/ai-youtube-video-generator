@@ -200,10 +200,9 @@ function refreshSceneCards() {
 
 async function renderStoryPage() {
   fillStoryCharacters();
-  if (providerStatus?.media?.tts && !$('storyvoice').options.length) {
-    providerStatus.media.tts.voices.forEach((v) => $('storyvoice').add(new Option(v[0].toUpperCase() + v.slice(1), v)));
-    $('storyvoice').value = providerStatus.media.tts.voices.includes('coral') ? 'coral' : providerStatus.media.tts.voices[0];
-  }
+  if (providerStatus) fillVoiceSelect($('storyvoice'), db.channel.voice);
+  syncFormatToVoice($('storyvoice'), $('storyformat'));
+  $('storyvoice').onchange = () => syncFormatToVoice($('storyvoice'), $('storyformat'));
   renderStoryList();
   const st = currentStory();
   $('storyempty').classList.toggle('hidden', !!st);
@@ -383,7 +382,8 @@ $('storynarration').onclick = async () => {
   const text = storyScenes(st).map((p) => (p.narration || '').trim()).filter(Boolean).join('\n\n');
   if (!text) return toast('لا يوجد نص تعليق في المشاهد.');
   if (text.length > LONG_TEXT_MAX_CHARS) return toast('نص التعليق أطول من ' + LONG_TEXT_MAX_CHARS + ' حرف.');
-  const job = narrationJob({ text, voice: $('storyvoice').value, language: st.language, format: $('storyformat').value, rate: '1', style: null });
+  if (!ttsFor($('storyvoice').value)?.configured) return toast('هذا الصوت غير مفعّل. أضف مفتاح ' + (isElevenVoice($('storyvoice').value) ? 'ElevenLabs' : 'OpenAI') + ' من «الاتصال والبيانات».');
+  const job = narrationJob({ text, voice: $('storyvoice').value, language: st.language, format: isElevenVoice($('storyvoice').value) ? 'mp3' : $('storyformat').value, rate: '1', style: null });
   if (!confirmPaid(narrationCostLines(job))) return;
   await withStoryBusy(async () => {
     const entry = await generateNarration(job, st.title + ' — narration', {

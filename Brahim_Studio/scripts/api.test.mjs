@@ -146,6 +146,63 @@ test('TTS returns a downloadable audio file from the speech endpoint', async () 
   assert.equal((await app.fetch(req('/api/tts', { text: 'Hi', voice: 'someone-real', language: 'en', format: 'mp3', rate: '1' }), { OPENAI_API_KEY: 'k' })).status, 400);
 });
 
+test('ElevenLabs voices go to the ElevenLabs speech endpoint with its key', async () => {
+  const body = { text: 'Hello there', voice: 'el:nPczCjzI2devNBz1zQrb', language: 'en', format: 'mp3', rate: '0.85', style: 'Warm.' };
+  const env = { ELEVENLABS_API_KEY: 'sk_eltestkey1234567890abcd' };
+  await withFetch(async (url, init) => {
+    assert.equal(url, 'https://api.elevenlabs.io/v1/text-to-speech/nPczCjzI2devNBz1zQrb?output_format=mp3_44100_128');
+    assert.equal(init.method, 'POST');
+    assert.equal(init.headers['xi-api-key'], env.ELEVENLABS_API_KEY);
+    const sent = JSON.parse(init.body);
+    assert.equal(sent.text, 'Hello there');
+    assert.equal(sent.model_id, 'eleven_multilingual_v2');
+    assert.equal(sent.voice_settings.speed, 0.9);
+    assert.equal(sent.instructions, undefined);
+    return new Response(new Uint8Array(400).fill(3), { headers: { 'content-type': 'audio/mpeg' } });
+  }, async () => {
+    const r = await app.fetch(req('/api/tts', body), env);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'audio/mpeg');
+    assert.equal(r.headers.get('x-brahim-model'), 'eleven_multilingual_v2');
+    assert.equal((await r.arrayBuffer()).byteLength, 400);
+  });
+  // The model can be switched by the server setting.
+  await withFetch(async (url, init) => {
+    assert.equal(JSON.parse(init.body).model_id, 'eleven_v3');
+    return new Response(new Uint8Array(400), { headers: { 'content-type': 'audio/mpeg' } });
+  }, async () => {
+    assert.equal((await app.fetch(req('/api/tts', body), { ...env, ELEVENLABS_TTS_MODEL: 'eleven_v3' })).status, 200);
+  });
+  // No key, WAV, or a malformed voice id: refused before any provider call.
+  let called = false;
+  await withFetch(async () => { called = true; }, async () => {
+    assert.equal((await app.fetch(req('/api/tts', body), { OPENAI_API_KEY: 'k' })).status, 503);
+    assert.equal((await app.fetch(req('/api/tts', { ...body, format: 'wav' }), env)).status, 400);
+    assert.equal((await app.fetch(req('/api/tts', { ...body, voice: 'el:../user' }), env)).status, 400);
+  });
+  assert.equal(called, false);
+  // Known refusals get a clear message; the key never comes back.
+  for (const [status, code, expected] of [[401, 'quota_exceeded', 429], [401, 'missing_permissions', 502], [401, 'detected_unusual_activity', 502], [401, 'invalid_api_key', 502]]) {
+    await withFetch(async () => new Response(JSON.stringify({ detail: { status: code, message: 'Problem with key sk_eltestkey1234567890abcd here' } }), { status, headers: { 'content-type': 'application/json' } }), async () => {
+      const r = await app.fetch(req('/api/tts', body), env);
+      assert.equal(r.status, expected);
+      const out = await r.json();
+      assert.match(out.detail, new RegExp(code));
+      assert(!JSON.stringify(out).includes('eltestkey'), 'key leaked');
+    });
+  }
+});
+
+test('status lists the ElevenLabs narrator and whether it is configured', async () => {
+  const off = await (await app.fetch(get('/api/ai/status'), {})).json();
+  assert.equal(off.media.elevenlabs.configured, false);
+  assert.deepEqual(off.media.elevenlabs.formats, ['mp3']);
+  assert.equal(off.media.elevenlabs.voices[0].id, 'el:nPczCjzI2devNBz1zQrb');
+  const on = await (await app.fetch(get('/api/ai/status'), { ELEVENLABS_API_KEY: 'sk_x' })).json();
+  assert.equal(on.media.elevenlabs.configured, true);
+  assert(!JSON.stringify(on).includes('sk_x'));
+});
+
 test('image generation uses generations without references and edits with references', async () => {
   const b64 = Buffer.alloc(300, 1).toString('base64');
   await withFetch(async (url, init) => {

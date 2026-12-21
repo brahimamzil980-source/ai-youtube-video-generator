@@ -515,6 +515,14 @@ audio{width:100%;margin-top:12px}
         <div class="actions"><button id="key-youtube-save" class="primary">حفظ المفتاح</button><button id="key-youtube-test" class="secondary">اختبار (وحدة واحدة)</button><button id="key-youtube-delete" class="secondary">حذف</button></div>
         <p class="hint">من Google Cloud Console: فعّل «YouTube Data API v3» ثم أنشئ API key. يقرأ البيانات العامة فقط، ولا ينشر شيئًا.</p>
       </div>
+      <div class="card keyrow">
+        <h3>ElevenLabs (صوت التعليق)</h3>
+        <p id="key-elevenlabs-status" class="hint" role="status">جارٍ التحقق…</p>
+        <label for="key-elevenlabs-input">مفتاح ElevenLabs API</label>
+        <input id="key-elevenlabs-input" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr" placeholder="sk_…">
+        <div class="actions"><button id="key-elevenlabs-save" class="primary">حفظ المفتاح</button><button id="key-elevenlabs-test" class="secondary">اختبار (مجاني)</button><button id="key-elevenlabs-delete" class="secondary">حذف</button></div>
+        <p class="hint">من elevenlabs.io: Developers ← API Keys ← Create Key. يكفي تفعيل إذن «Text to Speech» (و«Models: Read» لزر الاختبار). كل حرف يُخصم من رصيد ElevenLabs الشهري.</p>
+      </div>
       <div id="keylegacy"></div>
       <div id="mcpcard" class="card hidden">
         <h3>Claude (connector)</h3>
