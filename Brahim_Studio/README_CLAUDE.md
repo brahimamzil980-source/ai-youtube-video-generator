@@ -388,6 +388,26 @@ Deployed on 21 December 2026 (version `d192f0ab`, 100%). Checked through the Clo
 
 Not verified: a real ElevenLabs MP3. The owner has not saved an ElevenLabs key in the app yet. The first real file after he saves one is the proof.
 
+## 0j. Silent final video — 21 December 2026 (Claude, tenth session)
+
+The owner reported that his first finished video (the $20 Ultimatum Short) had no sound at all. QC had not noticed: it checked the master mix, never the audio inside the recorded file.
+
+Changes:
+- Render (`047-render.js`):
+  - the audio source also goes to the speakers through a muted gain, because some browsers (Safari) only run the audio graph that reaches the hardware output;
+  - `navigator.audioSession.type = 'playback'` where it exists, so the iPhone ringer switch does not mute Web Audio;
+  - after recording, `fileAudioLevel(blob)` decodes the file's own audio (8 kHz mono, loudest 1 s RMS). Below −60 dBFS the render is refused with a clear message and nothing is saved. If the browser cannot read the file's audio, it returns null.
+- QC measures the saved file again (this also catches older silent renders). The new check «الصوت داخل الملف» fails a silent file and warns when it cannot be read.
+- A production keeps the voice it was made with. Before approval, a notice under the title offers «استعمال صوت القناة لهذا الفيديو»: it clears voice and the steps built on it, then «⚡ إنتاج كامل» makes them again.
+- The paid prompt names ElevenLabs when its characters are used.
+
+Verified:
+- 102/102 tests.
+- Headless Chromium: an MP4 recorded with sound measured −13.5 dB; a silent recording was caught as silent.
+- The per-video voice switch works on the local preview.
+
+Not verified: Safari or iPhone, where the silence most likely came from (it is not known which browser the owner rendered in).
+
 ## 1. Product intent and user context
 
 - Product name: **Brahim Studio** (temporary working name, not a final branding decision).

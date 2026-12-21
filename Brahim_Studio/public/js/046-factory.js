@@ -512,7 +512,7 @@ async function stepRender(prod) {
   if (prod.render?.assetId) await forgetAsset(prod.render.assetId);
   prod.render = {
     assetId: record.id, mime: result.blob.type, codec: result.codec, size: result.blob.size, duration: result.duration, width: result.width, height: result.height,
-    frames: result.frames, dropped: result.dropped, lumas: result.lumas, audio: result.audio, bitrate: result.bitrate, createdAt: record.createdAt,
+    frames: result.frames, dropped: result.dropped, lumas: result.lumas, audio: result.audio, audioLevel: result.audioLevel, bitrate: result.bitrate, createdAt: record.createdAt,
   };
   prod.qc = null;
   prod.approval = null;
@@ -523,6 +523,8 @@ async function stepQc(prod) {
   factoryProgress(0, 1, 'فحص الجودة: الصوت، الصورة، الملف، المدة، النصوص…');
   const blob = await assetBlob(prod.render.assetId);
   const measured = blob ? await mediaDuration(blob) : 0;
+  // Listens to the saved file itself (also catches older renders saved without sound).
+  if (blob) prod.render.audioLevel = await fileAudioLevel(blob);
   const checks = qualityChecks(prod, { fileFound: !!blob, measuredDuration: measured, music: libraryTrackOf(prod), expectedDuration: (prod.mix?.stats?.duration || prod.render.duration), clipPlatforms: clipsOff(prod) ? [] : db.channel.shortPlatforms });
   prod.qc = { checks, renderAssetId: prod.render.assetId, at: new Date().toISOString() };
 }
@@ -732,6 +734,31 @@ async function runFullProduction(prod, { confirmed = false } = {}) {
   const keys = FULL_ORDER.filter((k) => (k !== 'videos' || prod.brief.animate) && (k !== 'clips' || !clipsOff(prod)) && stepState(prod, k) !== 'done');
   if (!keys.length) return toast('كل الخطوات مكتملة. استعمل «إعادة» في خطوة معينة.');
   return runFactorySteps(prod, keys, { confirmed });
+}
+
+// A production keeps the voice it was made with. Before approval, it can move to the
+// channel's current voice: the narration and everything built on it is made again.
+function renderVoiceSwitch(prod) {
+  const box = $('fvoiceswitch');
+  const voice = prod.brief.voice || db.channel.voice;
+  const show = voice !== db.channel.voice && !prod.approval;
+  box.classList.toggle('hidden', !show);
+  if (!show) return box.replaceChildren();
+  const p = node('p', 'هذا الفيديو بصوت ' + voiceLabel(voice) + '، وصوت القناة الآن ' + voiceLabel(db.channel.voice) + '. ', 'hint');
+  p.append(button('استعمال صوت القناة لهذا الفيديو', () => switchProductionVoice(prod)));
+  box.replaceChildren(p);
+}
+
+async function switchProductionVoice(prod) {
+  if (factoryBusy) return;
+  if (!ttsFor(db.channel.voice)?.configured) return toast('صوت القناة غير مفعّل: أضف مفتاحه من «الاتصال والبيانات».');
+  const redo = ['voice', ...FACTORY_INVALIDATES.voice].filter((k) => stepState(prod, k) !== 'todo' && stepState(prod, k) !== 'off');
+  if (!confirm('تغيير صوت هذا الفيديو إلى ' + voiceLabel(db.channel.voice) + '؟ ستُعاد هذه الخطوات: ' + (redo.map((k) => FACTORY_STEPS.find((s) => s.key === k).label).join('، ') || 'لا شيء بعد') + '. بعدها اضغط «⚡ إنتاج كامل».')) return;
+  for (const k of redo) await clearStep(prod, k);
+  prod.brief.voice = db.channel.voice;
+  save();
+  toast('تم. اضغط «⚡ إنتاج كامل» ليُكمل الباقي بالصوت الجديد.');
+  renderFactoryView();
 }
 
 // Redo one step: clears the results it makes outdated (after a confirmation).
@@ -1164,6 +1191,7 @@ async function renderFactoryView() {
   if (document.activeElement !== $('ftitle')) $('ftitle').value = prod.title || '';
   const b = prod.brief;
   $('fmeta').textContent = b.brand + ' · ' + (b.format === 'short' ? 'قصير 9:16' : 'طويل 16:9') + ' · ' + clock(b.seconds) + ' · ' + { en: 'English', ar: 'العربية', fr: 'Français' }[b.language] + ' · ' + b.platforms.map((k) => FACTORY_PLATFORM_LABELS[k]).join('، ') + (prod.source?.title ? ' · من فكرة الرادار' : '');
+  renderVoiceSwitch(prod);
   renderFactorySteps();
   if (document.activeElement?.id === 'fthumbtext') return;
   renderHooks(prod);

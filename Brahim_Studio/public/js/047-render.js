@@ -486,6 +486,8 @@ async function renderComposition(prod, { range = null, outRatio = null, card = n
   const [w, h] = RENDER_SIZES[ratio];
   const [sw, sh] = reframe ? [1280, 720] : [w, h];
 
+  // iPhone: the ringer switch mutes Web Audio unless the page plays as media.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
   const AC = window.AudioContext || window.webkitAudioContext;
   const audioCtx = new AC();
   let full;
@@ -592,6 +594,12 @@ async function renderComposition(prod, { range = null, outRatio = null, card = n
   const source = audioCtx.createBufferSource();
   source.buffer = buffer;
   source.connect(dest);
+  // Also wired to the speakers through a muted gain: some browsers (Safari) only run the
+  // audio graph that reaches the hardware output, and record silence otherwise.
+  const keepAlive = audioCtx.createGain();
+  keepAlive.gain.value = 0;
+  source.connect(keepAlive);
+  keepAlive.connect(audioCtx.destination);
   const mixed = new MediaStream([...stream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
   // Bitrate within the size the publishing path accepts (at least 2.5 Mbps for 1080p).
   const maxBytes = srcRatio === '16:9' && !range ? LONG_MAX_BYTES : SHORT_MAX_BYTES;
@@ -660,7 +668,32 @@ async function renderComposition(prod, { range = null, outRatio = null, card = n
   if (stoppedByUser) throw Error('تم إيقاف التركيب. اضغط «تشغيل» في الخطوة للبدء من جديد.');
   const blob = new Blob(chunks, { type: type.split(';')[0] });
   if (blob.size < 1000) throw Error('التسجيل فارغ. أعد المحاولة مع إبقاء الصفحة ظاهرة.');
-  return { blob, duration, width: w, height: h, codec: recorder.mimeType || type, frames, dropped, lumas, audio: mixAsset ? 'master' : 'voice', bitrate: videoBits };
+  // The file itself must carry the sound: a recorder can save a silent audio track.
+  const audioLevel = await fileAudioLevel(blob);
+  if (audioLevel != null && audioLevel < SILENT_DB) throw Error(SILENT_RENDER_MESSAGE);
+  return { blob, duration, width: w, height: h, codec: recorder.mimeType || type, frames, dropped, lumas, audio: mixAsset ? 'master' : 'voice', audioLevel, bitrate: videoBits };
+}
+
+// Loudness of the audio inside a recorded file, in dBFS (RMS of the loudest second), or
+// null when this browser cannot read the file's audio (then the owner listens instead).
+// A file without an audio track decodes to an error in some browsers: also null.
+const SILENT_DB = -60;
+const SILENT_RENDER_MESSAGE = 'الفيديو تسجّل بدون صوت في هذا المتصفح، فلم يُحفظ. أعد «المونتاج والتركيب» من Chrome على الحاسوب، أو من Safari محدّث على iPhone مع إبقاء الصفحة ظاهرة.';
+async function fileAudioLevel(blob) {
+  try {
+    const [data] = await decodeAt(blob, 8000, 1);
+    if (!data.length) return null;
+    let best = 0;
+    for (let i = 0; i < data.length; i += 8000) {
+      let sum = 0;
+      const end = Math.min(data.length, i + 8000);
+      for (let j = i; j < end; j++) sum += data[j] * data[j];
+      best = Math.max(best, sum / Math.max(1, end - i));
+    }
+    return best > 0 ? Math.round(10 * Math.log10(best) * 10) / 10 : -120;
+  } catch {
+    return null;
+  }
 }
 
 async function renderProductionVideo(prod, opts) {

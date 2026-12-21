@@ -267,7 +267,8 @@ function writerFor(preferred) {
 }
 
 function confirmPaid(lines) {
-  return confirm(['هذه عملية مدفوعة على حساب OpenAI الخاص بك:', ...lines, '', 'متابعة؟'].join('\n'));
+  const who = lines.some((l) => l.includes('ElevenLabs')) ? 'OpenAI وElevenLabs' : 'OpenAI';
+  return confirm(['هذه عملية مدفوعة على حساب ' + who + ' الخاص بك:', ...lines, '', 'متابعة؟'].join('\n'));
 }
 
 function stamp() {

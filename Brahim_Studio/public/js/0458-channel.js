@@ -70,6 +70,8 @@ function renderChannelPanel() {
   const changeVoice = (v) => {
     if (v !== ch.voice && !confirm('تغيير صوت القناة إلى ' + voiceLabel(v) + '؟ الجمهور يتعود على صوت واحد؛ الفيديوهات القادمة فقط ستتغير.')) return renderChannelPanel();
     set((x) => (ch.voice = x))(v);
+    const prod = currentProduction();
+    if (prod) renderVoiceSwitch(prod);
   };
   const r3 = node('div', null, 'row');
   r3.append(channelField('صوت القناة (ثابت)', channelSelect(voices, ch.voice, changeVoice)));
