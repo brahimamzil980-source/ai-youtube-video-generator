@@ -384,6 +384,8 @@ How it works:
 
 Verified: 101/101 tests, including mocked ElevenLabs requests, refusals and key tests. Headless browser on the local preview: the channel profile shows Brian and switches to it; the voice studio groups voices, forces MP3 and enables generation; no page errors.
 
+Deployed on 21 December 2026 (version `d192f0ab`, 100%). Checked through the Cloudflare API: `AUTH_MODE=password`, D1, both secrets kept, and the live code holds the ElevenLabs route and key card.
+
 Not verified: a real ElevenLabs MP3. The owner has not saved an ElevenLabs key in the app yet. The first real file after he saves one is the proof.
 
 ## 1. Product intent and user context
