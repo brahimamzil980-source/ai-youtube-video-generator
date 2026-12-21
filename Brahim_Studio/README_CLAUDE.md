@@ -412,7 +412,9 @@ Follow-up the same evening: the owner rendered in **Chrome on a computer**, wher
 - Tested in headless Chromium: the first format is picked in about 1.3 s; a simulated silent format is skipped.
 - H.264+Opus passes the H.264 check, but Instagram may prefer AAC audio. It is only a fallback.
 
-Not verified: the owner's own Chrome, Safari and iPhone.
+Owner report (21 December 2026, after version `65b5743c`): the re-rendered video in his Chrome has sound. His ElevenLabs account is on the paid Starter plan, so the free-tier block does not apply. Which voice that render used was not confirmed from the session.
+
+Not verified: Safari and iPhone.
 
 ## 1. Product intent and user context
 
