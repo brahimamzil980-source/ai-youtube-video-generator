@@ -416,6 +416,8 @@ Owner report (21 December 2026, after version `65b5743c`): the re-rendered video
 
 Not verified: Safari and iPhone.
 
+Usability fix (same evening): the open production is not remembered across reloads. After reopening the app, the owner pressed «⚡ إنتاج كامل» on an empty form and got "write the video idea". The factory now opens the latest unpublished production by itself, once per page load, so «إنتاج جديد» still clears the form. With productions present, the empty-idea message points to «إنتاجاتك». Checked in headless Chromium.
+
 ## 1. Product intent and user context
 
 - Product name: **Brahim Studio** (temporary working name, not a final branding decision).

@@ -165,7 +165,7 @@ function serverBrief(b) {
 }
 
 function briefProblem(b) {
-  if (!b.idea) return 'اكتب فكرة الفيديو أولًا.';
+  if (!b.idea) return db.productions.length ? 'افتح إنتاجك من «إنتاجاتك» (زر «فتح») أسفل هذا الزر، أو اكتب فكرة جديدة.' : 'اكتب فكرة الفيديو أولًا.';
   if (!b.platforms.length) return 'اختر منصة واحدة على الأقل.';
   if (!providerStatus?.providers?.[b.provider]?.configured) return 'الكاتب المختار غير مفعّل. أضف مفتاحه من «الاتصال والبيانات».';
   return null;
@@ -1218,8 +1218,22 @@ function updateFactoryButtons() {
   renderFactorySteps();
 }
 
+// After the app opens, the latest production that is not published yet opens by itself,
+// once per page load (so «إنتاج جديد» still leaves the form empty).
+let factoryAutoOpened = false;
+function autoOpenLatestProduction() {
+  if (factoryAutoOpened || currentProductionId || factoryBusy) return;
+  factoryAutoOpened = true;
+  const unpublished = (p) => !(p.published && Object.keys(p.published).length) && !p.posts?.some((x) => x.status === 'published');
+  const latest = db.productions.filter(unpublished).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+  if (!latest) return;
+  currentProductionId = latest.id;
+  writeBrief(latest.brief);
+}
+
 async function renderFactoryPage() {
   fillFactoryForm();
+  autoOpenLatestProduction();
   renderChannelPanel();
   await renderFactoryView();
   updateFactoryButtons();
@@ -1367,7 +1381,7 @@ $('fbrand').addEventListener('change', () => {
 });
 
 onPage((page) => { if (page === 'factory') renderFactoryPage(); });
-onStatus(() => { fillFactoryForm(); if (!$('factory').classList.contains('hidden')) renderFactoryView(); });
+onStatus(() => { fillFactoryForm(); if (!$('factory').classList.contains('hidden')) { autoOpenLatestProduction(); renderFactoryView(); } });
 let factoryRefreshTimer;
 onSave(() => {
   clearTimeout(factoryRefreshTimer);
