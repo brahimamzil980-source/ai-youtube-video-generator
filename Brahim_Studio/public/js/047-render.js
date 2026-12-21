@@ -25,9 +25,77 @@ const renderVideoCodec = (r) => (/codecs="?([^,;"]+)/.exec(r?.codec || '')?.[1] 
 const renderNotH264 = (r) => !!r && (!r.mime.includes('mp4') || /^(vp8|vp9|vp09|av01|av1)$/.test(renderVideoCodec(r)));
 const renderFormatLabel = (r) => (r.mime.includes('mp4') ? 'MP4' : 'WebM') + (/^(avc1|avc3|h264)$/.test(renderVideoCodec(r)) ? ' H.264' : renderVideoCodec(r) ? ' ' + renderVideoCodec(r).toUpperCase() : '');
 
+// H.264 with AAC first (every platform), then H.264 with Opus, then WebM.
+const RECORDER_TYPES = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/mp4;codecs=avc1.42E01E,opus', 'video/mp4;codecs=avc1,opus', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+const silentRecorderTypes = new Set(); // formats that recorded silence on this page
+let audibleRecorderType = null;
+
 function pickRecorderType() {
-  const types = ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
-  return types.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || '';
+  return RECORDER_TYPES.find((t) => !silentRecorderTypes.has(t) && window.MediaRecorder?.isTypeSupported?.(t)) || '';
+}
+
+// Some browser setups save a silent audio track in some formats. Before the first render
+// of the page, one second of a quiet tone (never sent to the speakers) is recorded in
+// each format, in order, until one really carries sound. A format whose sound this
+// browser cannot read is kept as a last resort.
+async function pickAudibleRecorderType() {
+  if (audibleRecorderType && !silentRecorderTypes.has(audibleRecorderType)) return audibleRecorderType;
+  let unreadable = '';
+  for (const type of RECORDER_TYPES) {
+    if (silentRecorderTypes.has(type) || !window.MediaRecorder?.isTypeSupported?.(type)) continue;
+    const level = await probeRecorderAudio(type);
+    if (level == null) { unreadable ||= type; continue; }
+    if (level >= SILENT_DB) return (audibleRecorderType = type);
+    silentRecorderTypes.add(type);
+  }
+  if (unreadable) return (audibleRecorderType = unreadable);
+  throw Error('هذا المتصفح يسجّل الفيديو بدون صوت بكل الصيغ. حدّث Chrome، أو جرّب متصفحًا آخر (Edge أو Safari).');
+}
+
+async function probeRecorderAudio(type) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 64;
+    const g = canvas.getContext('2d');
+    const osc = ctx.createOscillator();
+    const level = ctx.createGain();
+    level.gain.value = 0.2;
+    const dest = ctx.createMediaStreamDestination();
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    osc.connect(level);
+    level.connect(dest);
+    level.connect(mute);
+    mute.connect(ctx.destination);
+    const stream = new MediaStream([...canvas.captureStream(15).getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    const rec = new MediaRecorder(stream, { mimeType: type });
+    const chunks = [];
+    rec.ondataavailable = (e) => { if (e.data?.size) chunks.push(e.data); };
+    const stopped = new Promise((resolve) => (rec.onstop = resolve));
+    await ctx.resume();
+    rec.start(250);
+    osc.start();
+    const until = performance.now() + 1200;
+    await new Promise((resolve) => {
+      const tick = () => {
+        g.fillStyle = (Math.floor(performance.now() / 100) % 2) ? '#222' : '#ddd';
+        g.fillRect(0, 0, 64, 64);
+        if (performance.now() >= until) return resolve();
+        setTimeout(tick, 66);
+      };
+      tick();
+    });
+    rec.stop();
+    await stopped;
+    stream.getTracks().forEach((t) => t.stop());
+    return await fileAudioLevel(new Blob(chunks, { type: type.split(';')[0] }));
+  } catch {
+    return null;
+  } finally {
+    ctx.close();
+  }
 }
 
 const isRtl = (language) => language === 'ar';
@@ -473,9 +541,10 @@ function drawEndCard(ctx, card, age, w, h) {
 // `outRatio` 9:16 on a 16:9 production, the picture sits over a blurred copy of itself.
 async function renderComposition(prod, { range = null, outRatio = null, card = null, title = '', onProgress = () => {}, shouldStop = () => false, label = 'تركيب الفيديو النهائي' } = {}) {
   if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) throw Error('هذا المتصفح لا يدعم تسجيل الفيديو. جرّب Safari على iPhone أو Chrome على الحاسوب.');
-  const type = pickRecorderType();
-  if (!type) throw Error('هذا المتصفح لا يدعم تسجيل MP4 أو WebM.');
+  if (!pickRecorderType()) throw Error('هذا المتصفح لا يدعم تسجيل MP4 أو WebM.');
   if (!productionScenes(prod).length) throw Error('لا توجد مشاهد.');
+  onProgress(0, 1, 'التأكد من أن هذا المتصفح يسجّل الصوت داخل الفيديو…');
+  const type = await pickAudibleRecorderType();
   const mixAsset = prod.mix?.assetId ? await assetBlob(prod.mix.assetId) : null;
   const audioBlob = mixAsset || (prod.voice ? await assetBlob(prod.voice.assetId) : null);
   if (!audioBlob) throw Error('ملف الصوت غير متاح في هذا الجهاز.');
@@ -670,7 +739,10 @@ async function renderComposition(prod, { range = null, outRatio = null, card = n
   if (blob.size < 1000) throw Error('التسجيل فارغ. أعد المحاولة مع إبقاء الصفحة ظاهرة.');
   // The file itself must carry the sound: a recorder can save a silent audio track.
   const audioLevel = await fileAudioLevel(blob);
-  if (audioLevel != null && audioLevel < SILENT_DB) throw Error(SILENT_RENDER_MESSAGE);
+  if (audioLevel != null && audioLevel < SILENT_DB) {
+    silentRecorderTypes.add(type);
+    throw Error(pickRecorderType() ? 'الفيديو تسجّل بدون صوت بهذه الصيغة، فلم يُحفظ. اضغط «تشغيل» مرة أخرى: سيجرب التطبيق صيغة تسجيل أخرى.' : SILENT_RENDER_MESSAGE);
+  }
   return { blob, duration, width: w, height: h, codec: recorder.mimeType || type, frames, dropped, lumas, audio: mixAsset ? 'master' : 'voice', audioLevel, bitrate: videoBits };
 }
 
@@ -678,7 +750,7 @@ async function renderComposition(prod, { range = null, outRatio = null, card = n
 // null when this browser cannot read the file's audio (then the owner listens instead).
 // A file without an audio track decodes to an error in some browsers: also null.
 const SILENT_DB = -60;
-const SILENT_RENDER_MESSAGE = 'الفيديو تسجّل بدون صوت في هذا المتصفح، فلم يُحفظ. أعد «المونتاج والتركيب» من Chrome على الحاسوب، أو من Safari محدّث على iPhone مع إبقاء الصفحة ظاهرة.';
+const SILENT_RENDER_MESSAGE = 'الفيديو تسجّل بدون صوت بكل الصيغ في هذا المتصفح، فلم يُحفظ. حدّث المتصفح أو جرّب متصفحًا آخر (Edge أو Safari) مع إبقاء الصفحة ظاهرة.';
 async function fileAudioLevel(blob) {
   try {
     const [data] = await decodeAt(blob, 8000, 1);

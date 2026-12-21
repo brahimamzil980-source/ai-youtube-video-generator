@@ -320,7 +320,7 @@ function qualityChecks(prod, { fileFound = true, measuredDuration = 0, expectedD
   out.push(...mixChecks(prod.mix?.stats, { music, platforms }));
   add('صوت الفيديو', r.audio === 'master' ? 'pass' : 'fail', r.audio === 'master' ? 'الفيديو يستعمل الصوت النهائي المعالج.' : 'الفيديو رُكّب بالتعليق الخام: أعد التركيب بعد خطوة الميكساج.');
   // The sound inside the saved file (a recorder can save a silent track).
-  if (typeof r.audioLevel === 'number') add('الصوت داخل الملف', r.audioLevel >= -60 ? 'pass' : 'fail', r.audioLevel >= -60 ? 'الملف فيه صوت مسموع.' : 'الملف بدون صوت: أعد «المونتاج والتركيب» من Chrome على الحاسوب أو Safari محدّث على iPhone.');
+  if (typeof r.audioLevel === 'number') add('الصوت داخل الملف', r.audioLevel >= -60 ? 'pass' : 'fail', r.audioLevel >= -60 ? 'الملف فيه صوت مسموع.' : 'الملف بدون صوت: اضغط «إعادة» في «المونتاج والتركيب» (مجاني). التطبيق يتأكد الآن من الصوت قبل الحفظ ويغيّر صيغة التسجيل إذا لزم.');
   else add('الصوت داخل الملف', 'warn', 'تعذر على هذا المتصفح قراءة صوت الملف: شغّل الفيديو بالصوت وتأكد أنك تسمع التعليق.');
   // Picture and file.
   const [w, h] = vertical ? [1080, 1920] : [1920, 1080];

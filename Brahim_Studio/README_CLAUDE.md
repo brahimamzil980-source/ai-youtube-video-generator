@@ -406,7 +406,13 @@ Verified:
 - Headless Chromium: an MP4 recorded with sound measured −13.5 dB; a silent recording was caught as silent.
 - The per-video voice switch works on the local preview.
 
-Not verified: Safari or iPhone, where the silence most likely came from (it is not known which browser the owner rendered in).
+Follow-up the same evening: the owner rendered in **Chrome on a computer**, where headless Chromium records sound fine. So the Safari theory does not explain it. The real cause is still unknown; real Chrome records H.264+AAC, which headless Chromium cannot test. Added a guard:
+- Before the first render of a page, `pickAudibleRecorderType()` records 1.2 s of a quiet tone (never sent to the speakers) in each supported format, in order: H.264+AAC, H.264+Opus, then WebM. It keeps the first format whose file really carries sound, and remembers formats that recorded silence.
+- If a full render still comes out silent, its format is marked silent and the next run tries the next one.
+- Tested in headless Chromium: the first format is picked in about 1.3 s; a simulated silent format is skipped.
+- H.264+Opus passes the H.264 check, but Instagram may prefer AAC audio. It is only a fallback.
+
+Not verified: the owner's own Chrome, Safari and iPhone.
 
 ## 1. Product intent and user context
 
