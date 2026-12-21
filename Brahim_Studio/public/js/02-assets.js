@@ -31,6 +31,36 @@ async function putAsset(blob, meta) {
   return record;
 }
 const getAsset = (id) => assetTx('readonly', (store) => store.get(id));
+
+// A copy of the whole local database also lives in the file store, which has room for
+// far more than localStorage's ~5 MB. If localStorage fills up, nothing is lost: the
+// next start-up takes the copy when it is newer.
+const DB_BACKUP_ID = '__db_backup__';
+const listAssets = () => assetTx('readonly', (store) => store.getAll()).then((rows) => (rows || []).filter((r) => r && r.id !== DB_BACKUP_ID));
+
+// Writes wait until start-up has compared the copy with localStorage (adoptNewerBackup),
+// so a save made while the app opens cannot overwrite a newer copy first.
+function scheduleDbBackup(now = false) {
+  if (!scheduleDbBackup.ready) { scheduleDbBackup.pending = true; return; }
+  clearTimeout(scheduleDbBackup.timer);
+  if (now) return writeDbBackup();
+  scheduleDbBackup.timer = setTimeout(writeDbBackup, 800);
+}
+
+async function writeDbBackup() {
+  try {
+    await assetTx('readwrite', (store) => store.put({ id: DB_BACKUP_ID, json: JSON.stringify(db), savedAt: db.savedAt || Date.now() }));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function readDbBackup() {
+  try { return await assetTx('readonly', (store) => store.get(DB_BACKUP_ID)); } catch { return null; }
+}
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && scheduleDbBackup.timer) scheduleDbBackup(true); });
 const deleteAsset = (id) => assetTx('readwrite', (store) => store.delete(id));
 
 const objectUrls = new Map();

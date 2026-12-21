@@ -418,6 +418,24 @@ Not verified: Safari and iPhone.
 
 Usability fix (same evening): the open production is not remembered across reloads. After reopening the app, the owner pressed «⚡ إنتاج كامل» on an empty form and got "write the video idea". The factory now opens the latest unpublished production by itself, once per page load, so «إنتاج جديد» still clears the form. With productions present, the empty-idea message points to «إنتاجاتك». Checked in headless Chromium.
 
+## 0k. Lost production list, file recovery, database backup — 21 December 2026 (late)
+
+The owner reported «لا توجد إنتاجات بعد» on the computer and Chrome where he made the first video. Chrome's site settings still showed the site using MBs, so the IndexedDB files survived while the production list (localStorage `brahim-studio-v1`) did not. Nothing in the code deletes productions. The most likely cause is localStorage being full: before this change `save()` only showed a toast and the session lived in memory, so closing the tab lost everything saved after the quota was hit. Character and project reference images are stored there as data URLs. Not confirmed.
+
+Changes:
+- Database backup:
+  - `save()` stamps `db.savedAt` and copies the whole database into the asset store as record `__db_backup__` (800 ms debounce; written at once when localStorage fails, and flushed when the tab is hidden).
+  - At start-up, `adoptNewerBackup()` (07-settings.js) takes that copy when it is newer than what localStorage held (`loadedSavedAt`). Backup writes wait until this check is done.
+  - When localStorage is full, saving no longer fails while IndexedDB exists.
+- Recovery (`071-recover.js`):
+  - Settings → «ملفات محفوظة في هذا المتصفح» lists every file in the asset store, final videos first, with play and download.
+  - The factory list shows a notice and a button when a final video's production is missing.
+- Settings storage line now shows how much of the ~5 MB localStorage the app uses.
+
+Verified in headless Chromium: an orphan render is listed, plays and downloads. A production created while localStorage throws QuotaExceededError survives a reload.
+
+Not recoverable: script, captions, titles and the production record itself, if they were only in localStorage. `clearStep('render')` (also run by the voice switch) deletes the render file by design, so a final video removed that way is gone.
+
 ## 1. Product intent and user context
 
 - Product name: **Brahim Studio** (temporary working name, not a final branding decision).

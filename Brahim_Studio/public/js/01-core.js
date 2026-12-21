@@ -177,19 +177,31 @@ function migrate(data) {
 let db;
 try { db = JSON.parse(localStorage.getItem(STORAGE_KEY)); } catch { db = null; }
 db = migrate(db);
+const loadedSavedAt = db.savedAt || 0; // what localStorage held, before start-up saves
 
 const saveListeners = [];
 function onSave(fn) { saveListeners.push(fn); }
+// Saves to localStorage and, shortly after, to the larger file store. When localStorage
+// is full the file-store copy is written at once and becomes the one start-up reads.
+let localStorageFull = false;
 function save({ fromSync = false } = {}) {
+  if (!fromSync) db.sync.lastChange = Date.now();
+  db.savedAt = Date.now();
   try {
-    if (!fromSync) db.sync.lastChange = Date.now();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
-    saveListeners.forEach((fn) => fn(fromSync));
-    return true;
+    localStorageFull = false;
+    scheduleDbBackup();
   } catch {
-    toast('مساحة التخزين غير كافية. صدّر بياناتك واحذف مرجعًا كبيرًا.');
-    return false;
+    if (!('indexedDB' in window)) {
+      toast('مساحة التخزين غير كافية. صدّر بياناتك واحذف مرجعًا كبيرًا.');
+      return false;
+    }
+    if (!localStorageFull) toast('الذاكرة الصغيرة للمتصفح امتلأت، فصار التطبيق يحفظ عملك في مخزن الملفات الكبير.');
+    localStorageFull = true;
+    scheduleDbBackup(true);
   }
+  saveListeners.forEach((fn) => fn(fromSync));
+  return true;
 }
 
 const renderers = [];

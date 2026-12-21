@@ -815,6 +815,13 @@ function renderFactoryList() {
   const list = $('flist');
   list.replaceChildren();
   if (!db.productions.length) list.append(node('p', 'لا توجد إنتاجات بعد.', 'hint'));
+  // A final video whose production is gone from the list can still be played and downloaded.
+  orphanFinalVideos().then((orphans) => {
+    if (!orphans.length || !list.isConnected) return;
+    const note = node('p', 'وُجد ' + (orphans.length === 1 ? 'فيديو نهائي محفوظ' : orphans.length + ' فيديوهات نهائية محفوظة') + ' في هذا المتصفح من إنتاج غير موجود في القائمة. ', 'hint');
+    note.append(button('عرض الملفات المحفوظة', showRecoveredFiles, 'primary'));
+    list.prepend(note);
+  });
   db.productions.slice().reverse().forEach((prod) => {
     const done = FACTORY_STEPS.filter((s) => ['done', 'off'].includes(stepState(prod, s.key))).length;
     const row = node('div', null, 'storyitem');
