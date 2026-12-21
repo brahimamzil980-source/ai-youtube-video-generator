@@ -21,7 +21,7 @@ Source now lives in `Brahim_Studio/` of the GitHub repo `ai-youtube-video-genera
 | Feature | Route | Provider call |
 | --- | --- | --- |
 | Writing (fixed) | `POST /api/ai/generate` | OpenAI `/v1/responses`; Claude `/v1/messages` now with `x-api-key` (was wrongly `Authorization: Bearer`) and `anthropic-version: 2026-10-21`, `max_tokens 16000`, `output_config.effort` (`ANTHROPIC_EFFORT`, default `medium`), refusal handling |
-| Downloadable narration | `POST /api/tts` → MP3/WAV bytes | OpenAI `/v1/audio/speech` (`OPENAI_TTS_MODEL`, default `gpt-4o-mini-tts`), 13 preset voices, ≤4000 chars, language/pace/style via `instructions` |
+| Downloadable narration | `POST /api/tts` → MP3/WAV bytes | OpenAI `/v1/audio/speech` (`OPENAI_TTS_MODEL`, default `gpt-4o-mini-tts`), 13 preset voices, ≤4000 chars, language/pace/style via `instructions`. Voices `el:<id>` go to ElevenLabs instead (MP3, see 0i) |
 | Images | `POST /api/image` → base64 JPEG | `/v1/images/generations`; with character/scene references `/v1/images/edits` (`image[]`, ≤4 refs, signature-checked). `OPENAI_IMAGE_MODEL`, default `gpt-image-2`. Sizes 1024x1536 / 1536x1024 / 1024x1024, quality low/medium/high |
 | Video (text→video, image→video) | `POST /api/video` → job id; `GET /api/video/status?id=`; `GET /api/video/content?id=` | `/v1/videos` multipart (`OPENAI_VIDEO_MODEL`, default `sora-2`), seconds 4/8/12, sizes 720x1280 / 1280x720, `input_reference` cropped client-side to the exact size |
 
@@ -278,6 +278,163 @@ What the owner asked for (18–19 December):
    4. Choose YouTube «خاص» for the first video.
    5. Download the kit.
    6. In a Claude chat that has vidIQ, attach the files and paste the message.
+
+## 0h. Hosting on Cloudflare without ChatGPT Sites — 20 December 2026 (Claude, ninth session)
+
+The owner could not update the Site through ChatGPT and asked to run the app from Claude without ChatGPT.
+
+**Why not inside Claude itself.** A Claude artifact page cannot hold the app:
+- its content security policy blocks fetches to other hosts;
+- remote images and audio do not load (only `data:` and `blob:`);
+- vidIQ, the only media provider reachable from a page, returns hosted URLs.
+
+So images, voice and the render could never get their bytes. The Worker is already in Cloudflare format, so it now also runs on the owner's own free Cloudflare account.
+
+**Owner sign-in** (`worker/auth.js`, enabled by `AUTH_MODE=password`):
+- `oai-authenticated-user-id` is ignored in this mode.
+- The owner signs in with `OWNER_PASSWORD`, a Worker secret the owner sets in the Cloudflare dashboard, 10 characters or more.
+- Session cookie `__Host-bs_session`:
+  - HMAC-signed and valid 30 days;
+  - flags HttpOnly, Secure, SameSite=Lax;
+  - its key depends on `KEY_ENCRYPTION_SECRET` and on the password, so changing the password signs out every device.
+- Without a valid session, `/` shows the sign-in page, and `app.js` and every `/api/` route answer 401.
+- Login protections:
+  - same origin only;
+  - 8 failures per address in 15 minutes, then 429 (per Worker instance);
+  - constant-time comparison.
+- Without the password or the secret, nothing opens (fail closed).
+- Any value of `AUTH_MODE`, even a mistyped one, or an `OWNER_PASSWORD` secret alone, turns owner sign-in on (fail closed).
+- Sites mode (no `AUTH_MODE` and no `OWNER_PASSWORD`) is unchanged.
+
+**Claude connector (remote MCP, `worker/mcp.js`, 20 December 2026).** The owner asked, from another Claude chat, to use the studio from Claude.
+- Address to add in Claude (Settings → Connectors → Add custom connector): `https://brahim-studio.brahimamzil980.workers.dev/mcp`. Settings in the app shows it too, with the number of active connections and a «قطع ربط Claude» (disconnect) button.
+- Only in owner sign-in mode with `OWNER_PASSWORD` set and D1 bound; otherwise every path answers 404.
+- OAuth 2.1 served by the Worker:
+  - discovery at `/.well-known/oauth-protected-resource[/mcp]` and `/.well-known/oauth-authorization-server`, and a 401 with `resource_metadata` on `/mcp`;
+  - `/oauth/register` (DCR, public clients): stateless, the client_id is a signed list of redirect URIs; only `https://claude.ai|claude.com/api/mcp/auth_callback` and Claude Code's loopback `http://localhost|127.0.0.1:<any port>/callback` are accepted;
+  - `/oauth/authorize`: the owner signs in with the app password, then approves on a consent page (frame-denied, same-origin POST) that names the return host;
+  - `/oauth/token`: S256 PKCE, one-time codes (5 min), access 1 h, refresh 30 days rotating, `invalid_grant` on reuse.
+  - Codes and tokens are stored only as an HMAC keyed by `KEY_ENCRYPTION_SECRET` and the password, so a new `OWNER_PASSWORD` disconnects Claude.
+- `/mcp`: Streamable HTTP, JSON responses, protocol versions 2025-11-25 down to 2024-11-05. Tools call the same route handlers as the app, with the saved keys and the same rate limits:
+  - free: `studio_status`, `youtube_channel`, `youtube_search`, `youtube_video_stats`;
+  - paid (marked not read-only, description says PAID, so Claude asks first): `run_content_skill`, `write_text`, `generate_image` (returns the JPEG; not saved in the app).
+  - Not exposed: voice, video, transcription; the projects saved in the browser are not reachable.
+- First real try from Claude failed with «طلب مرفوض / Origin not allowed»: the consent page sent `Referrer-Policy: no-referrer`, so the browser posted the approval with `Origin: null`. Fixed: OAuth pages use `same-origin`, and an `Origin: null` POST is accepted only with the browser-set `Sec-Fetch-Site: same-origin`. A real Chromium run (Playwright) of sign-in → consent → redirect → token → initialize now passes against local workerd.
+- Verified: `scripts/mcp.test.mjs` (11 tests), and the full flow (register, sign-in, consent, token, code reuse refused, initialize, tools/list, studio_status, refresh, disconnect) on a local `wrangler dev` (workerd + local D1). Deployed. Connected from Claude by the owner at about 21:12 UTC on 20 December 2026 (one active grant in D1); the free `studio_status` tool, called from a Claude session, answered with OpenAI and YouTube configured.
+
+**Keys.** Keys saved in the app are stored in D1, encrypted with a key derived from `KEY_ENCRYPTION_SECRET`. R2 is no longer required for that; sync stays off without R2.
+
+**Deploy:** `CLOUDFLARE_API_TOKEN=… npm run deploy:cloudflare` (`scripts/deploy-cloudflare.mjs`). The script:
+1. builds the app;
+2. creates the D1 database `brahim-studio` if missing;
+3. writes `dist/wrangler.json`;
+4. deploys with wrangler 4.176.0;
+5. sets `KEY_ENCRYPTION_SECRET` to a random value if missing, never printed;
+6. reports whether `OWNER_PASSWORD` is set.
+
+A new account may first need a workers.dev subdomain.
+
+**Verified:**
+- `npm test`, 98 tests, including `scripts/auth.test.mjs` and `scripts/mcp.test.mjs`;
+- `wrangler deploy --dry-run`;
+- a local `wrangler dev` (workerd) run:
+  - sign-in page served, `app.js` 401, wrong password 401;
+  - the right password sets the cookie, then status, `app.js` and `/api/keys` open, with storage on.
+
+**Deployed (20 December 2026):** https://brahim-studio.brahimamzil980.workers.dev on the owner's account.
+
+Checked through the Cloudflare API:
+- `AUTH_MODE=password`;
+- D1 `DB` → `brahim-studio`;
+- secret `KEY_ENCRYPTION_SECRET` set;
+- workers.dev enabled.
+
+`OWNER_PASSWORD` was added by the owner as a Secret in the dashboard at 19:41 UTC on 20 December 2026 (version `9467953f`, live at 100%), checked by name through the API, never by value. The owner then signed in on the live site (reported by him at 19:44 UTC); sign-in was not tried from the session.
+
+**Dashboard incident (20 December 2026).** While adding the password in the dashboard, the owner typed it into the value of the plain variable `AUTH_MODE` and also edited `KEY_ENCRYPTION_SECRET`.
+- Effect: `AUTH_MODE` was no longer `password`, so the Worker fell back to Sites mode and trusted the forgeable `oai-authenticated-user-id` header. Nothing was stored (D1 held no tables), so no data or key was exposed.
+- Fixed the same day:
+  - redeployed, so `AUTH_MODE=password` again;
+  - `KEY_ENCRYPTION_SECRET` replaced with a fresh random value;
+  - `passwordMode` changed so that any `AUTH_MODE` value, or an `OWNER_PASSWORD` alone, keeps sign-in on; a test covers it.
+- That typed password now sits in plain text in the Worker's version history (two dashboard versions). The owner was told not to use it: he should choose a new one when adding `OWNER_PASSWORD`, and change it wherever else he uses it.
+- Never repeat that value anywhere.
+
+To redeploy, `CLOUDFLARE_ACCOUNT_ID` must be set: the token is account-scoped.
+
+The page itself was not fetched from the session, because its network does not allow workers.dev.
+
+## 0i. ElevenLabs narration — 21 December 2026 (Claude, tenth session)
+
+The owner said yes to a second speech provider for better voices. ElevenLabs narration now sits beside OpenAI.
+
+How it works:
+- The voice decides the provider. ElevenLabs voices are written `el:<voice_id>`, so the channel voice stays one string everywhere (profile, brief, production, story, voice studio).
+- `POST /api/tts` with an `el:` voice calls `POST https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=mp3_44100_128` with the `xi-api-key` header.
+  - Model: `ELEVENLABS_TTS_MODEL`, default `eleven_multilingual_v2` (the most stable on long narration; 10,000 chars, en/ar/fr). `eleven_v3` also works (5,000 chars). `eleven_v4` is only on the Text to Dialogue API and is not used.
+  - MP3 only. The pace maps to `voice_settings.speed` (0.9 / 1 / 1.1). The OpenAI style notes are not sent: the voice keeps its own delivery.
+  - The 4,000-char part size and the client's split-and-merge path are unchanged.
+  - Known refusals get their own message: `quota_exceeded` (429), `missing_permissions`, `detected_unusual_activity` (free-tier use blocked from hosting IPs), `voice_not_found`.
+- `GET /api/ai/status` has `media.elevenlabs {configured, provider, model, voices, formats:['mp3'], maxChars}`.
+- Keys: `elevenlabs` in `KEY_PROVIDERS` (`ELEVENLABS_API_KEY`, `sk_…` or 32 hex). The free test lists `/v1/models`; a `missing_permissions` answer still counts as a valid key, because narration only needs «Text to Speech». Error details from ElevenLabs (`{detail:{status,message}}`) are scrubbed of keys.
+- The channel voice: Claude picked ElevenLabs' default voice **Brian** (`nPczCjzI2devNBz1zQrb`, deep, calm American narrator). It is a default voice, so it works through the API on every plan. Library voices may need a paid plan for API use.
+  - The profile offers it with one button once the key is saved («استعمله كصوت القناة», then the usual confirm). Nothing switches by itself; existing productions keep their voice.
+  - Until then the channel voice stays `ash` (OpenAI).
+- UI: grouped voice lists (OpenAI / ElevenLabs) in the voice studio and story page, WAV disabled for ElevenLabs voices, a Settings key card and status row.
+
+Verified: 101/101 tests, including mocked ElevenLabs requests, refusals and key tests. Headless browser on the local preview: the channel profile shows Brian and switches to it; the voice studio groups voices, forces MP3 and enables generation; no page errors.
+
+Deployed on 21 December 2026 (version `d192f0ab`, 100%). Checked through the Cloudflare API: `AUTH_MODE=password`, D1, both secrets kept, and the live code holds the ElevenLabs route and key card.
+
+Not verified: a real ElevenLabs MP3. The owner has not saved an ElevenLabs key in the app yet. The first real file after he saves one is the proof.
+
+## 0j. Silent final video — 21 December 2026 (Claude, tenth session)
+
+The owner reported that his first finished video (the $20 Ultimatum Short) had no sound at all. QC had not noticed: it checked the master mix, never the audio inside the recorded file.
+
+Changes:
+- Render (`047-render.js`):
+  - the audio source also goes to the speakers through a muted gain, because some browsers (Safari) only run the audio graph that reaches the hardware output;
+  - `navigator.audioSession.type = 'playback'` where it exists, so the iPhone ringer switch does not mute Web Audio;
+  - after recording, `fileAudioLevel(blob)` decodes the file's own audio (8 kHz mono, loudest 1 s RMS). Below −60 dBFS the render is refused with a clear message and nothing is saved. If the browser cannot read the file's audio, it returns null.
+- QC measures the saved file again (this also catches older silent renders). The new check «الصوت داخل الملف» fails a silent file and warns when it cannot be read.
+- A production keeps the voice it was made with. Before approval, a notice under the title offers «استعمال صوت القناة لهذا الفيديو»: it clears voice and the steps built on it, then «⚡ إنتاج كامل» makes them again.
+- The paid prompt names ElevenLabs when its characters are used.
+
+Verified:
+- 102/102 tests.
+- Headless Chromium: an MP4 recorded with sound measured −13.5 dB; a silent recording was caught as silent.
+- The per-video voice switch works on the local preview.
+
+Follow-up the same evening: the owner rendered in **Chrome on a computer**, where headless Chromium records sound fine. So the Safari theory does not explain it. The real cause is still unknown; real Chrome records H.264+AAC, which headless Chromium cannot test. Added a guard:
+- Before the first render of a page, `pickAudibleRecorderType()` records 1.2 s of a quiet tone (never sent to the speakers) in each supported format, in order: H.264+AAC, H.264+Opus, then WebM. It keeps the first format whose file really carries sound, and remembers formats that recorded silence.
+- If a full render still comes out silent, its format is marked silent and the next run tries the next one.
+- Tested in headless Chromium: the first format is picked in about 1.3 s; a simulated silent format is skipped.
+- H.264+Opus passes the H.264 check, but Instagram may prefer AAC audio. It is only a fallback.
+
+Owner report (21 December 2026, after version `65b5743c`): the re-rendered video in his Chrome has sound. His ElevenLabs account is on the paid Starter plan, so the free-tier block does not apply. Which voice that render used was not confirmed from the session.
+
+Not verified: Safari and iPhone.
+
+Usability fix (same evening): the open production is not remembered across reloads. After reopening the app, the owner pressed «⚡ إنتاج كامل» on an empty form and got "write the video idea". The factory now opens the latest unpublished production by itself, once per page load, so «إنتاج جديد» still clears the form. With productions present, the empty-idea message points to «إنتاجاتك». Checked in headless Chromium.
+
+## 0k. Lost production list, file recovery, database backup — 21 December 2026 (late)
+
+The owner reported «لا توجد إنتاجات بعد» on the computer and Chrome where he made the first video. Chrome's site settings still showed the site using MBs, so the IndexedDB files survived while the production list (localStorage `brahim-studio-v1`) did not. Nothing in the code deletes productions. The most likely cause is localStorage being full: before this change `save()` only showed a toast and the session lived in memory, so closing the tab lost everything saved after the quota was hit. Character and project reference images are stored there as data URLs. Not confirmed.
+
+Changes:
+- Database backup:
+  - `save()` stamps `db.savedAt` and copies the whole database into the asset store as record `__db_backup__` (800 ms debounce; written at once when localStorage fails, and flushed when the tab is hidden).
+  - At start-up, `adoptNewerBackup()` (07-settings.js) takes that copy when it is newer than what localStorage held (`loadedSavedAt`). Backup writes wait until this check is done.
+  - When localStorage is full, saving no longer fails while IndexedDB exists.
+- Recovery (`071-recover.js`):
+  - Settings → «ملفات محفوظة في هذا المتصفح» lists every file in the asset store, final videos first, with play and download.
+  - The factory list shows a notice and a button when a final video's production is missing.
+- Settings storage line now shows how much of the ~5 MB localStorage the app uses.
+
+Verified in headless Chromium: an orphan render is listed, plays and downloads. A production created while localStorage throws QuotaExceededError survives a reload.
+
+Not recoverable: script, captions, titles and the production record itself, if they were only in localStorage. `clearStep('render')` (also run by the voice switch) deletes the render file by design, so a final video removed that way is gone.
 
 ## 1. Product intent and user context
 

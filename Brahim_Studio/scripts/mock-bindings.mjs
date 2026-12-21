@@ -15,6 +15,11 @@ export function mockD1() {
       };
       return stmt;
     },
+    async batch(statements) {
+      const out = [];
+      for (const s of statements) out.push(await s.run());
+      return out;
+    },
   };
 }
 

@@ -1,9 +1,13 @@
 // Brahim Studio — private Worker (Cloudflare-compatible fetch handler).
 //
-// Every /api/ route requires the identity header that the ChatGPT Sites
-// authentication boundary injects (`oai-authenticated-user-id`). That header is
-// trusted ONLY behind that boundary; do not expose this Worker elsewhere without
-// replacing `authenticatedUser()` with real authentication for the new host.
+// Every /api/ route requires an authenticated owner:
+// - on ChatGPT Sites (default), the identity header that the Sites authentication
+//   boundary injects (`oai-authenticated-user-id`), trusted ONLY behind that boundary;
+// - with AUTH_MODE=password (Cloudflare Workers, see wrangler.toml), the header is
+//   ignored and the owner signs in with OWNER_PASSWORD (worker/auth.js). The page and
+//   app.js are then served only to a signed-in owner too.
+// - in that mode only, worker/mcp.js also serves a remote MCP server (/mcp) with its own
+//   OAuth, so the owner can use the studio from Claude (custom connector).
 //
 // Provider secrets are read from `env` (server-side secrets) and never returned,
 // logged, or echoed in error messages.
@@ -12,9 +16,11 @@
 // directly (tests) only exercises the API routes.
 
 import { handleSync, syncStatus } from './sync.js';
+import { handleAuth, sessionUser, passwordMode, authConfigured, loginPage, derivedHmacKey } from './auth.js';
 import { handleKeys, withStoredKeys, providerDetail } from './keys.js';
 import { runSkill } from './skills.js';
 import { youtubeChannel, youtubeSearch, youtubeVideos } from './youtube.js';
+import { handleMcp, handleMcpConnections } from './mcp.js';
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -38,6 +44,7 @@ const DEFAULT_MODELS = {
   anthropic: 'claude-sonnet-5-5',
   image: 'gpt-image-2',
   tts: 'gpt-4o-mini-tts',
+  elevenTts: 'eleven_multilingual_v2',
   video: 'sora-2',
   transcribe: 'whisper-1',
 };
@@ -47,6 +54,21 @@ const ANTHROPIC_VERSION = '2026-10-21';
 const TTS_VOICES = ['alloy', 'ash', 'ballad', 'cedar', 'coral', 'echo', 'fable', 'marin', 'nova', 'onyx', 'sage', 'shimmer', 'verse'];
 const TTS_LANGUAGES = { en: 'English', ar: 'Arabic', fr: 'French' };
 const TTS_MAX_CHARS = 4000;
+
+// ElevenLabs narration. A voice is sent as "el:<voice_id>" so the one channel voice stays a
+// single value everywhere. The default model is the most stable on long narration (the app
+// joins several parts); ELEVENLABS_TTS_MODEL can switch it (e.g. eleven_v3, 5000 chars max).
+// Brian is an ElevenLabs default voice: every plan can use it through the API.
+const ELEVEN_VOICES = [{ id: 'el:nPczCjzI2devNBz1zQrb', name: 'Brian', note: 'deep American narrator' }];
+const ELEVEN_VOICE = /^el:([A-Za-z0-9]{16,40})$/;
+const ELEVEN_SPEED = { '0.85': 0.9, '1': 1, '1.15': 1.1 };
+// ElevenLabs refusals that need a specific answer: [message, status].
+const ELEVEN_ERRORS = {
+  quota_exceeded: ['رصيد حروف ElevenLabs لا يكفي لهذا النص. راجع رصيدك في ElevenLabs أو قصّر النص.', 429],
+  missing_permissions: ['مفتاح ElevenLabs لا يملك إذن «Text to Speech». فعّله لهذا المفتاح في لوحة ElevenLabs ثم أعد المحاولة.', 502],
+  detected_unusual_activity: ['ElevenLabs أوقف استعمال الخطة المجانية من خوادم الاستضافة. استعمال API من التطبيق يحتاج خطة مدفوعة في ElevenLabs.', 502],
+  voice_not_found: ['صوت ElevenLabs المختار غير موجود في حسابك. اختر صوت القناة من جديد في «ملف القناة».', 502],
+};
 
 const IMAGE_SIZES = { '9:16': '1024x1536', '16:9': '1536x1024', '1:1': '1024x1024' };
 const IMAGE_QUALITIES = ['low', 'medium', 'high'];
@@ -69,6 +91,7 @@ const RATE_WINDOW_MS = 10 * 60 * 1000;
 
 const OPENAI = 'https://api.openai.com/v1';
 const ANTHROPIC = 'https://api.anthropic.com/v1';
+const ELEVENLABS = 'https://api.elevenlabs.io/v1';
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -92,6 +115,7 @@ function models(env) {
     anthropic: env.ANTHROPIC_MODEL || DEFAULT_MODELS.anthropic,
     image: env.OPENAI_IMAGE_MODEL || DEFAULT_MODELS.image,
     tts: env.OPENAI_TTS_MODEL || DEFAULT_MODELS.tts,
+    elevenTts: env.ELEVENLABS_TTS_MODEL || DEFAULT_MODELS.elevenTts,
     video: env.OPENAI_VIDEO_MODEL || DEFAULT_MODELS.video,
     transcribe: env.OPENAI_TRANSCRIBE_MODEL || DEFAULT_MODELS.transcribe,
   };
@@ -123,18 +147,21 @@ function status(env) {
     media: {
       image: { configured: openai, provider: 'OpenAI', model: m.image, ratios: Object.keys(IMAGE_SIZES), qualities: IMAGE_QUALITIES, maxReferences: MAX_REFERENCES },
       tts: { configured: openai, provider: 'OpenAI', model: m.tts, voices: TTS_VOICES, languages: Object.keys(TTS_LANGUAGES), formats: ['mp3', 'wav'], maxChars: TTS_MAX_CHARS },
+      elevenlabs: { configured: !!env.ELEVENLABS_API_KEY, provider: 'ElevenLabs', model: m.elevenTts, voices: ELEVEN_VOICES, languages: Object.keys(TTS_LANGUAGES), formats: ['mp3'], maxChars: TTS_MAX_CHARS },
       video: { configured: openai, provider: 'OpenAI', model: m.video, ratios: Object.keys(VIDEO_SIZES), seconds: VIDEO_SECONDS },
       transcribe: { configured: openai, provider: 'OpenAI', model: m.transcribe, maxBytes: STT_MAX_BYTES },
     },
     research: { youtube: { configured: !!env.YOUTUBE_API_KEY, provider: 'YouTube Data API v3', dailyQuota: 10000 } },
     // Publishing goes through vidIQ from a Claude conversation (publish kit); the Worker never posts.
     publish: { provider: 'vidIQ', via: 'claude' },
+    auth: passwordMode(env) ? 'password' : 'host',
     sync: syncStatus(env),
     limits: { windowMinutes: RATE_WINDOW_MS / 60000, perWindow: rateLimits(env), scope: 'per-instance best effort' },
   };
 }
 
-function authenticatedUser(request) {
+async function authenticatedUser(request, env) {
+  if (passwordMode(env)) return sessionUser(request, env);
   return request.headers.get('oai-authenticated-user-id') || '';
 }
 
@@ -361,9 +388,11 @@ const RATE_INSTRUCTION = { '0.85': 'Speak at a calm, slightly slow pace.', '1': 
 
 async function generateSpeech(body, env) {
   const { text, voice, language, format, rate, style } = body || {};
-  if (typeof text !== 'string' || !text.trim() || text.length > TTS_MAX_CHARS || !TTS_VOICES.includes(voice) || !Object.hasOwn(TTS_LANGUAGES, language) || !['mp3', 'wav'].includes(format) || !Object.hasOwn(RATE_INSTRUCTION, String(rate ?? '1')) || (style != null && (typeof style !== 'string' || style.length > 500))) {
+  const eleven = typeof voice === 'string' ? ELEVEN_VOICE.exec(voice) : null;
+  if (typeof text !== 'string' || !text.trim() || text.length > TTS_MAX_CHARS || !(TTS_VOICES.includes(voice) || eleven) || !Object.hasOwn(TTS_LANGUAGES, language) || !['mp3', 'wav'].includes(format) || !Object.hasOwn(RATE_INSTRUCTION, String(rate ?? '1')) || (style != null && (typeof style !== 'string' || style.length > 500))) {
     return fail('تحقق من النص (حتى ' + TTS_MAX_CHARS + ' حرف) والصوت واللغة والصيغة.', 400);
   }
+  if (eleven) return elevenSpeech(eleven[1], text.trim(), format, String(rate ?? '1'), env);
   if (!env.OPENAI_API_KEY) return fail('توليد الصوت غير مفعّل. يلزم ضبط مفتاح OpenAI في الخادم.', 503);
   const model = models(env).tts;
   const instructions = ['Read the text in ' + TTS_LANGUAGES[language] + '.', RATE_INSTRUCTION[String(rate ?? '1')], 'Use a warm, clear storytelling voice suitable for a YouTube narration.', style ? 'Delivery notes: ' + style.trim() : ''].filter(Boolean).join(' ');
@@ -383,6 +412,29 @@ async function generateSpeech(body, env) {
       ...SECURITY_HEADERS,
     },
   });
+}
+
+// The language follows the text (multilingual models detect it). Delivery notes (style) are
+// OpenAI instructions: ElevenLabs keeps the voice's own delivery, with only the pace applied.
+async function elevenSpeech(voiceId, text, format, rate, env) {
+  if (format !== 'mp3') return fail('أصوات ElevenLabs تُولَّد بصيغة MP3 فقط.', 400);
+  if (!env.ELEVENLABS_API_KEY) return fail('صوت ElevenLabs غير مفعّل. أضف مفتاح ElevenLabs من «الاتصال والبيانات».', 503);
+  const model = models(env).elevenTts;
+  const response = await callProvider(ELEVENLABS + '/text-to-speech/' + voiceId + '?output_format=mp3_44100_128', {
+    method: 'POST',
+    headers: { 'xi-api-key': env.ELEVENLABS_API_KEY, 'content-type': 'application/json', accept: 'audio/mpeg' },
+    body: JSON.stringify({ text, model_id: model, voice_settings: { stability: 0.5, similarity_boost: 0.75, style: 0, use_speaker_boost: true, speed: ELEVEN_SPEED[rate] } }),
+  }, 120_000);
+  if (!response) return fail(TIMEOUT_MESSAGE, 504);
+  if (!response.ok) {
+    const data = await response.clone().json().catch(() => null);
+    const known = ELEVEN_ERRORS[data?.detail?.status];
+    if (known) return json({ error: known[0], detail: providerDetail(data) }, known[1]);
+    return providerFailure(response);
+  }
+  const audio = await response.arrayBuffer().catch(() => null);
+  if (!audio || audio.byteLength < 100) return fail('لم يصل ملف صوتي صالح من المزوّد.', 502);
+  return new Response(audio, { headers: { 'content-type': 'audio/mpeg', 'x-brahim-model': model, ...SECURITY_HEADERS } });
 }
 
 async function generateImage(body, env) {
@@ -540,12 +592,24 @@ const POST_ROUTES = {
   '/api/youtube/videos': { kind: 'yt', limit: TEXT_BODY_LIMIT, handler: (body, env) => youtubeVideos(body, env, { json, fail, providerDetail }) },
 };
 
+// What worker/mcp.js needs (it has no imports, so the build can inline it).
+const mcpDeps = {
+  h: { json, fail, readLimited },
+  passwordMode, authConfigured, sessionUser, loginPage, derivedHmacKey,
+  routes: POST_ROUTES, withStoredKeys, takeRateToken, status,
+  textTasks: Object.keys(TASKS),
+};
+
 async function handleApi(request, env, url) {
-  const user = authenticatedUser(request);
+  const auth = await handleAuth(request, env, url, { json, fail, readLimited });
+  if (auth) return auth;
+  const user = await authenticatedUser(request, env);
   if (!user) return fail('سجّل الدخول لفتح هذه الميزة.', 401);
 
   const keys = await handleKeys(request, env, url, user, { json, fail, readLimited });
   if (keys) return keys;
+  const connections = await handleMcpConnections(request, env, url, mcpDeps);
+  if (connections) return connections;
   // Keys saved in the app fill in for missing server secrets on every other route.
   env = await withStoredKeys(env, user);
 
@@ -574,11 +638,19 @@ async function handleApi(request, env, url) {
 export default {
   async fetch(request, env = {}) {
     const url = new URL(request.url);
+    const mcp = await handleMcp(request, env, url, mcpDeps);
+    if (mcp) return mcp;
     if (url.pathname.startsWith('/api/')) return handleApi(request, env, url);
 
     if (request.method !== 'GET' && request.method !== 'HEAD') return new Response('Method not allowed', { status: 405 });
     const js = url.pathname === '/app.js';
     if (url.pathname !== '/' && url.pathname !== '/index.html' && !js) return new Response('Not found', { status: 404 });
+    if (passwordMode(env) && !(await sessionUser(request, env))) {
+      if (js) return new Response('Sign in first.', { status: 401, headers: { 'cache-control': 'no-store' } });
+      return new Response(request.method === 'HEAD' ? null : loginPage(env), {
+        headers: { 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'same-origin', 'x-frame-options': 'DENY' },
+      });
+    }
     return new Response(request.method === 'HEAD' ? null : js ? APP_JS : HTML, {
       headers: {
         'content-type': js ? 'text/javascript;charset=utf-8' : 'text/html;charset=utf-8',

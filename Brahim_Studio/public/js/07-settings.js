@@ -14,6 +14,7 @@ function renderConnection(s) {
   row('كتابة — Claude', mark(s.providers.anthropic.configured, s.providers.anthropic.model));
   row('صور — OpenAI', mark(s.media.image.configured, s.media.image.model));
   row('صوت MP3/WAV — OpenAI', mark(s.media.tts.configured, s.media.tts.model));
+  if (s.media.elevenlabs) row('صوت MP3 — ElevenLabs', mark(s.media.elevenlabs.configured, s.media.elevenlabs.model));
   row('فيديو — OpenAI', mark(s.media.video.configured, s.media.video.model));
   if (s.media.transcribe) row('توقيت الترجمة — OpenAI', mark(s.media.transcribe.configured, s.media.transcribe.model));
   if (s.research?.youtube) row('رادار القناة — YouTube', mark(s.research.youtube.configured, 'Data API v3'));
@@ -27,8 +28,30 @@ $('statusrefresh').onclick = refreshStatus;
 async function renderStorage() {
   try {
     const est = await navigator.storage?.estimate?.();
-    if (est) $('storageinfo').textContent = 'المساحة المستعملة في هذا المتصفح: ' + Math.round(est.usage / 1048576) + ' MB من حوالي ' + Math.round(est.quota / 1048576) + ' MB.';
+    const local = (localStorage.getItem(STORAGE_KEY) || '').length * 2;
+    if (est) $('storageinfo').textContent = 'المساحة المستعملة في هذا المتصفح: ' + Math.round(est.usage / 1048576) + ' MB من حوالي ' + Math.round(est.quota / 1048576) + ' MB. بيانات التطبيق في الذاكرة الصغيرة: ' + (local / 1048576).toFixed(1) + ' MB من حوالي 5 MB' + (localStorageFull ? ' (ممتلئة: الحفظ يتم في مخزن الملفات).' : '.');
   } catch {}
+}
+
+// When the file-store copy of the database is newer than localStorage (localStorage was
+// full), it replaces what was loaded, then the pages are drawn again.
+async function adoptNewerBackup() {
+  const backup = await readDbBackup();
+  let data = null;
+  if (backup?.json && backup.savedAt > loadedSavedAt) try { data = JSON.parse(backup.json); } catch {}
+  scheduleDbBackup.ready = true;
+  if (!data) { if (scheduleDbBackup.pending) scheduleDbBackup(); return; }
+  db = migrate(data);
+  scheduleDbBackup();
+  localStorageFull = true;
+  resetProject();
+  currentProductionId = null;
+  factoryAutoOpened = false;
+  render();
+  renderScripts();
+  renderAudio();
+  if (!$('factory').classList.contains('hidden')) renderFactoryPage();
+  if (!$('radar').classList.contains('hidden')) renderRadar();
 }
 onPage((page) => { if (page === 'settings') renderStorage(); });
 
@@ -92,6 +115,7 @@ $('import').onchange = async (e) => {
 
 // Start-up
 render();
+adoptNewerBackup();
 refreshStatus();
 pollJobs();
 setInterval(() => { if (document.visibilityState === 'visible') refreshStatus(); }, 5 * 60 * 1000);

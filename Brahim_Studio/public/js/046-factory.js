@@ -90,7 +90,7 @@ function fillFactoryForm() {
     }
   }
   if (!factoryBusy) $('fprovider').value = writerFor($('fprovider').value);
-  $('fvoicenote').textContent = 'الصوت: ' + ch.voice[0].toUpperCase() + ch.voice.slice(1) + ' — نفس الصوت في كل الفيديوهات (يتغير من «ملف القناة» فقط).';
+  $('fvoicenote').textContent = 'الصوت: ' + voiceLabel(ch.voice) + ' — نفس الصوت في كل الفيديوهات (يتغير من «ملف القناة» فقط).';
   fillDurations();
 }
 
@@ -165,7 +165,7 @@ function serverBrief(b) {
 }
 
 function briefProblem(b) {
-  if (!b.idea) return 'اكتب فكرة الفيديو أولًا.';
+  if (!b.idea) return db.productions.length ? 'افتح إنتاجك من «إنتاجاتك» (زر «فتح») أسفل هذا الزر، أو اكتب فكرة جديدة.' : 'اكتب فكرة الفيديو أولًا.';
   if (!b.platforms.length) return 'اختر منصة واحدة على الأقل.';
   if (!providerStatus?.providers?.[b.provider]?.configured) return 'الكاتب المختار غير مفعّل. أضف مفتاحه من «الاتصال والبيانات».';
   return null;
@@ -512,7 +512,7 @@ async function stepRender(prod) {
   if (prod.render?.assetId) await forgetAsset(prod.render.assetId);
   prod.render = {
     assetId: record.id, mime: result.blob.type, codec: result.codec, size: result.blob.size, duration: result.duration, width: result.width, height: result.height,
-    frames: result.frames, dropped: result.dropped, lumas: result.lumas, audio: result.audio, bitrate: result.bitrate, createdAt: record.createdAt,
+    frames: result.frames, dropped: result.dropped, lumas: result.lumas, audio: result.audio, audioLevel: result.audioLevel, bitrate: result.bitrate, createdAt: record.createdAt,
   };
   prod.qc = null;
   prod.approval = null;
@@ -523,6 +523,8 @@ async function stepQc(prod) {
   factoryProgress(0, 1, 'فحص الجودة: الصوت، الصورة، الملف، المدة، النصوص…');
   const blob = await assetBlob(prod.render.assetId);
   const measured = blob ? await mediaDuration(blob) : 0;
+  // Listens to the saved file itself (also catches older renders saved without sound).
+  if (blob) prod.render.audioLevel = await fileAudioLevel(blob);
   const checks = qualityChecks(prod, { fileFound: !!blob, measuredDuration: measured, music: libraryTrackOf(prod), expectedDuration: (prod.mix?.stats?.duration || prod.render.duration), clipPlatforms: clipsOff(prod) ? [] : db.channel.shortPlatforms });
   prod.qc = { checks, renderAssetId: prod.render.assetId, at: new Date().toISOString() };
 }
@@ -606,7 +608,7 @@ function stepBlocked(prod, key) {
   if (key === 'mix' && !(window.OfflineAudioContext || window.webkitOfflineAudioContext)) return 'هذا المتصفح لا يدعم معالجة الصوت.';
   if (['images', 'thumbnail'].includes(key) && !media?.image?.configured) return 'توليد الصور غير مفعّل (مفتاح OpenAI).';
   if (key === 'videos' && !media?.video?.configured) return 'توليد الفيديو غير مفعّل (مفتاح OpenAI).';
-  if (key === 'voice' && !media?.tts?.configured) return 'التعليق الصوتي غير مفعّل (مفتاح OpenAI).';
+  if (key === 'voice' && !ttsFor(prod.brief.voice || db.channel.voice)?.configured) return isElevenVoice(prod.brief.voice || db.channel.voice) ? 'صوت ElevenLabs غير مفعّل (أضف مفتاح ElevenLabs).' : 'التعليق الصوتي غير مفعّل (مفتاح OpenAI).';
   if (TEXT_STEPS.includes(key) && !providerStatus?.providers?.[prod.brief.provider]?.configured) return 'الكاتب المختار غير مفعّل.';
   if (['render', 'clips'].includes(key) && !window.MediaRecorder) return 'هذا المتصفح لا يدعم تسجيل الفيديو.';
   return null;
@@ -620,7 +622,7 @@ function stepDetail(prod, key) {
     case 'script': return prod.script ? '«' + prod.script.title + '» · ' + scenes.length + ' مشاهد · ' + scenes.reduce((n, p) => n + (p.sceneSeconds || 0), 0) + ' ثانية مخططة' : '';
     case 'images': return scenes.length ? count('image') + ' من ' + scenes.length : '';
     case 'videos': return !prod.brief.animate ? 'غير مفعّل: المشاهد تتحرك بتقريب وتحريك للصورة (مجاني).' : scenes.length ? count('video') + ' من ' + scenes.length + (scenes.some(pendingVideo) ? ' · قيد التوليد' : '') : '';
-    case 'voice': return prod.voice ? clock(prod.voice.duration) + ' · ' + prod.voice.voice + ' · ' + prod.voice.chars + ' حرف' : '';
+    case 'voice': return prod.voice ? clock(prod.voice.duration) + ' · ' + voiceLabel(prod.voice.voice) + ' · ' + prod.voice.chars + ' حرف' : '';
     case 'captions': return prod.captions ? (prod.captions.source === 'whisper' ? 'توقيت دقيق (تفريغ)' : 'توقيت تقديري') + ' · ' + prod.captions.cues.length + ' سطر' + (prod.captions.note ? ' · ' + prod.captions.note : '') : '';
     case 'thumbnail': return prod.thumbnail?.data ? '«' + prod.thumbnail.data.concepts[prod.thumbnail.chosen].name + '»' + (prod.thumbnail.text ? ' · نص: ' + prod.thumbnail.text : '') : '';
     case 'package': return prod.package ? Object.keys(prod.package.platforms).map((k) => FACTORY_PLATFORM_LABELS[k] || k).join(' · ') : '';
@@ -671,7 +673,10 @@ function paidLinesFor(prod, keys) {
     const n = scenes.length ? scenes.filter((p) => !latestOutput(p, 'video') && !pendingVideo(p)).length : sceneCount;
     if (n) lines.push('• ' + (scenes.length ? '' : 'حوالي ') + n + ' فيديو بنموذج ' + media.video.model + ' (4–12 ثانية لكل مشهد)');
   }
-  if (keys.includes('voice') && !prod.voice) lines.push('• تعليق صوتي MP3 بنموذج ' + media.tts.model + ' (' + (scenes.length ? narrationText(prod).length + ' حرف' : 'حوالي ' + Math.round(b.seconds * 15) + ' حرف') + ')');
+  if (keys.includes('voice') && !prod.voice) {
+    const tts = ttsFor(b.voice || db.channel.voice);
+    lines.push('• تعليق صوتي MP3 من ' + (tts?.provider || 'OpenAI') + ' بنموذج ' + (tts?.model || '') + ' (' + (scenes.length ? narrationText(prod).length + ' حرف' : 'حوالي ' + Math.round(b.seconds * 15) + ' حرف') + ')');
+  }
   if (keys.includes('captions') && !prod.captions && transcribeAvailable(prod)) lines.push('• تفريغ صوتي للتوقيت بنموذج ' + media.transcribe.model + ' (حوالي ' + Math.ceil(b.seconds / 60) + ' دقيقة صوت)');
   if (keys.includes('thumbnail') && !prod.thumbnail?.baseAssetId) lines.push('• صورة خلفية واحدة للصورة المصغرة');
   if (keys.includes('mix') && !prod.mix) lines.push('• ميكساج الصوت والموسيقى والمؤثرات في المتصفح (مجاني)');
@@ -731,6 +736,31 @@ async function runFullProduction(prod, { confirmed = false } = {}) {
   return runFactorySteps(prod, keys, { confirmed });
 }
 
+// A production keeps the voice it was made with. Before approval, it can move to the
+// channel's current voice: the narration and everything built on it is made again.
+function renderVoiceSwitch(prod) {
+  const box = $('fvoiceswitch');
+  const voice = prod.brief.voice || db.channel.voice;
+  const show = voice !== db.channel.voice && !prod.approval;
+  box.classList.toggle('hidden', !show);
+  if (!show) return box.replaceChildren();
+  const p = node('p', 'هذا الفيديو بصوت ' + voiceLabel(voice) + '، وصوت القناة الآن ' + voiceLabel(db.channel.voice) + '. ', 'hint');
+  p.append(button('استعمال صوت القناة لهذا الفيديو', () => switchProductionVoice(prod)));
+  box.replaceChildren(p);
+}
+
+async function switchProductionVoice(prod) {
+  if (factoryBusy) return;
+  if (!ttsFor(db.channel.voice)?.configured) return toast('صوت القناة غير مفعّل: أضف مفتاحه من «الاتصال والبيانات».');
+  const redo = ['voice', ...FACTORY_INVALIDATES.voice].filter((k) => stepState(prod, k) !== 'todo' && stepState(prod, k) !== 'off');
+  if (!confirm('تغيير صوت هذا الفيديو إلى ' + voiceLabel(db.channel.voice) + '؟ ستُعاد هذه الخطوات: ' + (redo.map((k) => FACTORY_STEPS.find((s) => s.key === k).label).join('، ') || 'لا شيء بعد') + '. بعدها اضغط «⚡ إنتاج كامل».')) return;
+  for (const k of redo) await clearStep(prod, k);
+  prod.brief.voice = db.channel.voice;
+  save();
+  toast('تم. اضغط «⚡ إنتاج كامل» ليُكمل الباقي بالصوت الجديد.');
+  renderFactoryView();
+}
+
 // Redo one step: clears the results it makes outdated (after a confirmation).
 async function redoStep(prod, key) {
   if (factoryBusy) return;
@@ -785,6 +815,13 @@ function renderFactoryList() {
   const list = $('flist');
   list.replaceChildren();
   if (!db.productions.length) list.append(node('p', 'لا توجد إنتاجات بعد.', 'hint'));
+  // A final video whose production is gone from the list can still be played and downloaded.
+  orphanFinalVideos().then((orphans) => {
+    if (!orphans.length || !list.isConnected) return;
+    const note = node('p', 'وُجد ' + (orphans.length === 1 ? 'فيديو نهائي محفوظ' : orphans.length + ' فيديوهات نهائية محفوظة') + ' في هذا المتصفح من إنتاج غير موجود في القائمة. ', 'hint');
+    note.append(button('عرض الملفات المحفوظة', showRecoveredFiles, 'primary'));
+    list.prepend(note);
+  });
   db.productions.slice().reverse().forEach((prod) => {
     const done = FACTORY_STEPS.filter((s) => ['done', 'off'].includes(stepState(prod, s.key))).length;
     const row = node('div', null, 'storyitem');
@@ -1161,6 +1198,7 @@ async function renderFactoryView() {
   if (document.activeElement !== $('ftitle')) $('ftitle').value = prod.title || '';
   const b = prod.brief;
   $('fmeta').textContent = b.brand + ' · ' + (b.format === 'short' ? 'قصير 9:16' : 'طويل 16:9') + ' · ' + clock(b.seconds) + ' · ' + { en: 'English', ar: 'العربية', fr: 'Français' }[b.language] + ' · ' + b.platforms.map((k) => FACTORY_PLATFORM_LABELS[k]).join('، ') + (prod.source?.title ? ' · من فكرة الرادار' : '');
+  renderVoiceSwitch(prod);
   renderFactorySteps();
   if (document.activeElement?.id === 'fthumbtext') return;
   renderHooks(prod);
@@ -1187,8 +1225,22 @@ function updateFactoryButtons() {
   renderFactorySteps();
 }
 
+// After the app opens, the latest production that is not published yet opens by itself,
+// once per page load (so «إنتاج جديد» still leaves the form empty).
+let factoryAutoOpened = false;
+function autoOpenLatestProduction() {
+  if (factoryAutoOpened || currentProductionId || factoryBusy) return;
+  factoryAutoOpened = true;
+  const unpublished = (p) => !(p.published && Object.keys(p.published).length) && !p.posts?.some((x) => x.status === 'published');
+  const latest = db.productions.filter(unpublished).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))[0];
+  if (!latest) return;
+  currentProductionId = latest.id;
+  writeBrief(latest.brief);
+}
+
 async function renderFactoryPage() {
   fillFactoryForm();
+  autoOpenLatestProduction();
   renderChannelPanel();
   await renderFactoryView();
   updateFactoryButtons();
@@ -1336,7 +1388,7 @@ $('fbrand').addEventListener('change', () => {
 });
 
 onPage((page) => { if (page === 'factory') renderFactoryPage(); });
-onStatus(() => { fillFactoryForm(); if (!$('factory').classList.contains('hidden')) renderFactoryView(); });
+onStatus(() => { fillFactoryForm(); if (!$('factory').classList.contains('hidden')) { autoOpenLatestProduction(); renderFactoryView(); } });
 let factoryRefreshTimer;
 onSave(() => {
   clearTimeout(factoryRefreshTimer);

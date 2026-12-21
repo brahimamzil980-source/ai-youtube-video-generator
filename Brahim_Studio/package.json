@@ -4,10 +4,11 @@
   "type": "module",
   "scripts": {
     "build": "node scripts/build.mjs",
-    "test": "node --test scripts/api.test.mjs scripts/sync.test.mjs scripts/audio.test.mjs scripts/keys.test.mjs scripts/zip.test.mjs scripts/channel.test.mjs scripts/timeline.test.mjs scripts/plan.test.mjs scripts/mix.test.mjs",
+    "test": "node --test scripts/auth.test.mjs scripts/mcp.test.mjs scripts/api.test.mjs scripts/sync.test.mjs scripts/audio.test.mjs scripts/keys.test.mjs scripts/zip.test.mjs scripts/channel.test.mjs scripts/timeline.test.mjs scripts/plan.test.mjs scripts/mix.test.mjs",
     "dev": "node scripts/dev.mjs",
     "live": "node scripts/live-local.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "deploy:cloudflare": "node scripts/deploy-cloudflare.mjs",
     "check": "node scripts/build.mjs && node --check dist/server/index.js && node -e \"import('./scripts/bundle.mjs').then(async m=>{new Function(await m.bundleAppJs());console.log('app.js syntax ok')})\""
   }
 }

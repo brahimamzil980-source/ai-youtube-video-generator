@@ -12,7 +12,7 @@ unless the video language is Arabic or French.
 ## The channel (defaults in «⚙️ ملف القناة», `CHANNEL_DEFAULTS` in `public/js/01-core.js`)
 - **Origins Drawn**: money psychology for US adults 22–40, in English, animated (character Drew).
 - Long videos about **9 minutes** (540 s; band 8:30–10:00: niche outliers on vidIQ ran 8:39–14:16, and 8:00+ allows mid-roll ads). Shorts about 45 s.
-- **One fixed voice** (`ash`) with a fixed style. Never ask Brahim which voice: it changes only in the profile.
+- **One fixed voice** with a fixed style. Never ask Brahim which voice: it changes only in the profile. Today `ash` (OpenAI); the chosen upgrade is ElevenLabs **Brian** (`el:nPczCjzI2devNBz1zQrb`), offered in the profile once his ElevenLabs key is saved.
 - Platforms: YouTube (long + Shorts), TikTok, Instagram Reels. Not Facebook for now.
 - Posting time 18:00 New York. 3 Shorts cut from each long video.
 - Learned rules from the channel's own numbers are sent with every brief.
@@ -41,7 +41,7 @@ my channel + competitors ─▶ Brahim  ─▶ angles → script (+ end question
 | Publishing | «🚀 النشر عبر vidIQ»: settings → kit ZIP / message for Claude | `049-publish.js`, `buildVidiqKit`, `kitProblems` |
 
 Keys (hosting secrets or Settings → «مفاتيح API»): `ANTHROPIC_API_KEY` (writer; the app falls back to OpenAI when
-only that key exists), `OPENAI_API_KEY` (images, voice, Whisper), `YOUTUBE_API_KEY` (radar and numbers, public data).
+only that key exists), `OPENAI_API_KEY` (images, voice, Whisper), `ELEVENLABS_API_KEY` (ElevenLabs narration voices, MP3), `YOUTUBE_API_KEY` (radar and numbers, public data).
 Publishing needs no key in the app: it goes through the owner's vidIQ connection in a Claude chat.
 Never ask Brahim to paste a key in chat. Never put keys in browser code, URLs, logs or commits.
 

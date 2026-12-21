@@ -199,6 +199,16 @@ test('quality checks catch a raw-voice render, wrong codec for TikTok, dropped f
   assert.deepEqual(P.qualityChecks({ brief: {}, render: null }), [{ area: 'الفيديو', status: 'fail', note: 'لا يوجد فيديو نهائي.' }]);
 });
 
+test('quality checks fail a final video saved without sound', () => {
+  const status = (prod) => P.qualityChecks(prod, {}).find((c) => c.area === 'الصوت داخل الملف')?.status;
+  const withLevel = (audioLevel) => ({ ...longProd(), render: { ...longProd().render, audioLevel } });
+  assert.equal(status(withLevel(-18.4)), 'pass');
+  assert.equal(status(withLevel(-120)), 'fail');
+  assert.equal(status(withLevel(-75)), 'fail');
+  assert.equal(status(withLevel(null)), 'warn'); // the browser could not read the file's audio
+  assert.equal(status(longProd()), 'warn');
+});
+
 test('learning loop: my videos are matched to productions by id or title', () => {
   const now = Date.parse('2026-12-19T00:00:00Z');
   const prods = [

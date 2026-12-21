@@ -3,6 +3,7 @@
 // - Stored server-side only: D1 table `provider_keys`, encrypted with AES-GCM.
 // - The encryption key comes from the KEY_ENCRYPTION_SECRET secret when set; otherwise
 //   a random 256-bit key is generated once and kept in R2 (separate from the D1 data).
+//   With the secret, R2 is not needed (the Cloudflare deploy has D1 only).
 // - A key is never returned to the browser: only its source and last 4 characters.
 // - A key configured as a server secret (OPENAI_API_KEY / ANTHROPIC_API_KEY) always wins.
 
@@ -11,6 +12,8 @@ const KEY_PROVIDERS = {
   anthropic: { env: 'ANTHROPIC_API_KEY', pattern: /^sk-ant-[A-Za-z0-9_-]{20,300}$/, testUrl: 'https://api.anthropic.com/v1/models', headers: (k) => ({ 'x-api-key': k, 'anthropic-version': '2026-10-21' }) },
   // YouTube Data API v3 key (public data only). The test reads one public video: 1 quota unit.
   youtube: { env: 'YOUTUBE_API_KEY', pattern: /^AIza[0-9A-Za-z_-]{30,60}$/, testUrl: 'https://www.googleapis.com/youtube/v3/videos?part=id&id=jNQXAC9IVRw', headers: (k) => ({ 'x-goog-api-key': k }) },
+  // ElevenLabs narration voices. The test lists the models: free, no characters used.
+  elevenlabs: { env: 'ELEVENLABS_API_KEY', pattern: /^(sk_[A-Za-z0-9]{20,200}|[a-f0-9]{32})$/, testUrl: 'https://api.elevenlabs.io/v1/models', headers: (k) => ({ 'xi-api-key': k }) },
 };
 // Keys of providers the app no longer uses: never read into env, only listed and deletable.
 const LEGACY_KEY_PROVIDERS = ['blotato'];
@@ -18,15 +21,37 @@ const KEY_SHAPE_ERRORS = {
   openai: 'هذا لا يشبه مفتاح OpenAI (يبدأ بـ sk-).',
   anthropic: 'هذا لا يشبه مفتاح Anthropic (يبدأ بـ sk-ant-).',
   youtube: 'هذا لا يشبه مفتاح YouTube Data API (يبدأ بـ AIza).',
+  elevenlabs: 'هذا لا يشبه مفتاح ElevenLabs (يبدأ عادة بـ sk_).',
 };
 const KEY_SCHEMA = 'CREATE TABLE IF NOT EXISTS provider_keys (owner TEXT NOT NULL, provider TEXT NOT NULL, iv TEXT NOT NULL, data TEXT NOT NULL, last4 TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (owner, provider))';
 const MASTER_OBJECT = 'system/provider-key-master.bin';
 const KEY_TEST_WINDOW_MS = 10 * 60 * 1000;
 const KEY_TEST_LIMIT = 10;
 
-// Provider error details (OpenAI and Anthropic share `{ error: { type, code, message } }`).
+const scrubKeys = (text) => text
+  .replace(/\b(sk|rk|pk)[-_][A-Za-z0-9_*.-]{4,}/g, '[key]')
+  .replace(/\bAIza[0-9A-Za-z_*-]{4,}/g, '[key]')
+  .replace(/Bearer\s+\S+/gi, 'Bearer [key]')
+  .replace(/\s+/g, ' ').trim().slice(0, 300);
+
+// Provider error details (OpenAI and Anthropic share `{ error: { type, code, message } }`;
+// ElevenLabs sends `{ detail: { status, message } }`, or a list for invalid fields).
 // Anything that looks like a key or auth header is removed, and the text is capped.
 function providerDetail(data) {
+  const d = data?.detail;
+  if (d && !data?.error) {
+    if (typeof d === 'string') return scrubKeys(d) || null;
+    if (Array.isArray(d)) {
+      const first = d[0];
+      const where = Array.isArray(first?.loc) ? first.loc.filter((x) => typeof x === 'string' || typeof x === 'number').join('.').slice(0, 80) : '';
+      const text = [where, typeof first?.msg === 'string' ? scrubKeys(first.msg) : ''].filter(Boolean).join(' — ');
+      return text || null;
+    }
+    if (typeof d === 'object') {
+      const text = [typeof d.status === 'string' ? d.status.slice(0, 80) : '', typeof d.message === 'string' ? scrubKeys(d.message) : ''].filter(Boolean).join(' — ');
+      return text || null;
+    }
+  }
   const e = data?.error;
   if (!e || typeof e !== 'object') {
     // Other APIs: `{ message }` / `{ statusCode, message }`.
@@ -34,9 +59,7 @@ function providerDetail(data) {
   }
   const reason = Array.isArray(e.errors) ? e.errors[0]?.reason : null; // Google APIs
   const tags = [e.code, e.type, e.param, reason, e.status].filter((x) => typeof x === 'string' && x).map((x) => x.slice(0, 80));
-  const message = typeof e.message === 'string'
-    ? e.message.replace(/\b(sk|rk|pk)-[A-Za-z0-9_*.-]{4,}/g, '[key]').replace(/\bAIza[0-9A-Za-z_*-]{4,}/g, '[key]').replace(/Bearer\s+\S+/gi, 'Bearer [key]').replace(/\s+/g, ' ').trim().slice(0, 300)
-    : '';
+  const message = typeof e.message === 'string' ? scrubKeys(e.message) : '';
   const detail = [tags.join(' / '), message].filter(Boolean).join(' — ');
   return detail || null;
 }
@@ -47,8 +70,10 @@ const keyTests = new Map();
 const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
 const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 
+// D1 holds the encrypted keys; the encryption key comes from KEY_ENCRYPTION_SECRET or,
+// without it, from R2. So D1 plus either one is enough (Cloudflare free plan: D1 + secret).
 function keyStorageAvailable(env) {
-  return !!(env.DB && env.MEDIA);
+  return !!(env.DB && (env.KEY_ENCRYPTION_SECRET || env.MEDIA));
 }
 
 function ensureKeySchema(env) {
@@ -127,7 +152,7 @@ async function keysSummary(env, user) {
 async function handleKeys(request, env, url, user, { json, fail, readLimited }) {
   if (!url.pathname.startsWith('/api/keys')) return null;
   if (request.method === 'GET' && url.pathname === '/api/keys') return json(await keysSummary(env, user));
-  const match = /^\/api\/keys\/(openai|anthropic|youtube|blotato)(\/test)?$/.exec(url.pathname);
+  const match = /^\/api\/keys\/(openai|anthropic|youtube|elevenlabs|blotato)(\/test)?$/.exec(url.pathname);
   if (!match) return fail('المسار غير متاح.', 404);
   const provider = match[1];
   const cfg = KEY_PROVIDERS[provider];
@@ -158,8 +183,14 @@ async function handleKeys(request, env, url, user, { json, fail, readLimited }) 
       return fail('تعذر الوصول إلى المزوّد للاختبار.', 504);
     }
     if (response.ok) return json({ ok: true, message: 'المفتاح صالح والمزوّد يقبله.' });
-    let detail = null;
-    try { detail = providerDetail(await response.json()); } catch {}
+    let data = null;
+    try { data = await response.json(); } catch {}
+    // ElevenLabs keys can be limited to some features: a refusal for a missing permission
+    // still proves the key itself is valid. Narration needs only "Text to Speech".
+    if (provider === 'elevenlabs' && data?.detail?.status === 'missing_permissions') {
+      return json({ ok: true, message: 'المفتاح صالح. ينقصه إذن قراءة النماذج فقط، وهذا لا يمنع الصوت: يكفي أن يكون إذن «Text to Speech» مفعّلًا فيه.' });
+    }
+    let detail = data ? providerDetail(data) : null;
     if (detail && key.length >= 8) detail = detail.split(key).join('[key]');
     const withDetail = (m) => m + (detail ? ' [تفاصيل المزوّد: ' + detail + ']' : '');
     if (response.status === 401 || response.status === 403) return json({ ok: false, message: withDetail('المزوّد رفض هذا المفتاح (غير صالح أو ملغى).') });

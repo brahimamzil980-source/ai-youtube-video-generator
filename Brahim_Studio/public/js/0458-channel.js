@@ -65,15 +65,31 @@ function renderChannelPanel() {
   box.append(channelField('الجمهور', channelText(ch.audience, 500, set((v) => (ch.audience = v || CHANNEL_DEFAULTS.audience), false), { area: true })));
 
   // One narrator for every video.
-  const voices = providerStatus?.media?.tts?.voices || [ch.voice];
-  const r3 = node('div', null, 'row');
-  r3.append(channelField('صوت القناة (ثابت)', channelSelect(voices.map((v) => [v, v[0].toUpperCase() + v.slice(1)]), ch.voice, (v) => {
-    if (v !== ch.voice && !confirm('تغيير صوت القناة؟ الجمهور يتعود على صوت واحد؛ الفيديوهات القادمة فقط ستتغير.')) return renderChannelPanel();
+  const voices = voiceOptions().map((o) => [o.value, o.name + ' — ' + VOICE_PROVIDERS[o.group]]);
+  if (!voices.some(([v]) => v === ch.voice)) voices.unshift([ch.voice, voiceLabel(ch.voice)]);
+  const changeVoice = (v) => {
+    if (v !== ch.voice && !confirm('تغيير صوت القناة إلى ' + voiceLabel(v) + '؟ الجمهور يتعود على صوت واحد؛ الفيديوهات القادمة فقط ستتغير.')) return renderChannelPanel();
     set((x) => (ch.voice = x))(v);
-  })));
+    const prod = currentProduction();
+    if (prod) renderVoiceSwitch(prod);
+  };
+  const r3 = node('div', null, 'row');
+  r3.append(channelField('صوت القناة (ثابت)', channelSelect(voices, ch.voice, changeVoice)));
   r3.append(channelField('جودة الصور', channelSelect([['low', 'منخفضة'], ['medium', 'متوسطة'], ['high', 'عالية']], ch.quality, set((v) => (ch.quality = v)))));
   box.append(r3);
   box.append(channelField('أسلوب الأداء الصوتي (ثابت)', channelText(ch.voiceStyle, 450, set((v) => (ch.voiceStyle = v || CHANNEL_DEFAULTS.voiceStyle), false), { area: true, dir: 'ltr' })));
+  // The ElevenLabs narrator chosen for the channel: Brian, a deep, calm American narrator.
+  const eleven = providerStatus?.media?.elevenlabs;
+  const elVoice = eleven?.voices?.[0];
+  if (isElevenVoice(ch.voice)) {
+    box.append(node('p', 'صوت ElevenLabs يحتفظ بأدائه الطبيعي: «أسلوب الأداء» أعلاه يُطبَّق على أصوات OpenAI فقط.' + (eleven?.configured ? '' : ' ⚠ مفتاح ElevenLabs غير موجود الآن: خطوة الصوت ستتوقف حتى تضيفه.'), 'hint'));
+  } else if (elVoice && eleven.configured) {
+    const tip = node('p', '🎙️ ElevenLabs مفعّل. الصوت المختار لقناتك: ' + elVoice.name + ' (' + elVoice.note + '). ', 'hint');
+    tip.append(button('استعمله كصوت القناة', () => changeVoice(elVoice.id)));
+    box.append(tip);
+  } else if (elVoice) {
+    box.append(node('p', '🎙️ لصوت أكثر طبيعية: أضف مفتاح ElevenLabs من «الاتصال والبيانات»، ثم يظهر هنا صوت ' + elVoice.name + ' المختار لقناتك.', 'hint'));
+  }
 
   // Lengths and platforms.
   const r4 = node('div', null, 'row');
